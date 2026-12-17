@@ -39,3 +39,13 @@ Use automatically after headless Blender builds `model.blend`, validates geometr
 - All 6 multi-view PNGs exist and are non-empty.
 - Every visual review iteration is logged in `<job_dir>/logs/` and summarized in `<job_dir>/report.md`.
 - Final visual status is honestly recorded as `PASS`, `NEEDS_REVIEW`, or `FAIL` (or `SKIPPED_NO_REFERENCE` for geometry-only tests without reference images).
+
+## Evidence for the orchestrator
+Return `reference_images_inspected` (boolean), `inspected_views` (only the view
+names actually inspected, e.g. `front`), `confidence` and nonempty `findings`.
+Compare landmarks at a matching camera angle and separate inferred geometry
+from observed features. An incomplete view set, low confidence or missing
+evidence requires NEEDS_REVIEW. Include all fields again after each repair.
+
+## Related workflow
+Consult [silhouette comparison](../silhouette-comparison/SKILL.md) when metrics exist. Reject improvements obtained by changing the camera or moving the reference.

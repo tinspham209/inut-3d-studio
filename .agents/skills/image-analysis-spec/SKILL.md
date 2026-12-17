@@ -37,3 +37,6 @@ Start with `print_palette` and the shared color decision in AGENTS.md. Confirm t
 - `observed_features`, `inferred_features`, `visible_geometry`, `hidden_geometry`, `assumptions`, and `uncertainties` are all populated.
 - If dimensions were missing, `draft_mode` is `true` and `clarification_questions` is non-empty.
 - Target dimensions fit within the configured printer profile or explicitly flag a build-volume blocker.
+
+## Related workflow
+Start with [reference calibration](../reference-calibration/SKILL.md) and retain its landmark table for the visual reviewer.

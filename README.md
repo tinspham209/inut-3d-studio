@@ -5,7 +5,7 @@ Agent-agnostic, local, reproducible image-to-printable-3D-model pipeline enginee
 > **Scope & Honesty Boundaries**
 > - Works with **any local AI coding agent** (`codex`, `claude`, `opencode`, `agy`, `gemini`, `--agent custom`, or interactive IDE agents via `--agent none`) plus Blender LTS, Blender bundled Python, and Python standard library only.
 > - Does **not** claim neural image-to-3D reconstruction.
-> - Use `model-bambu-a1.3mf` for A1 color review or `model-color.3mf` for standard RGB. Confirm presets in Bambu Studio. No automatic AMS assignment or G-code.
+> - Use `model-bambu-a1.3mf` for A1 color review or `model-color.3mf` for standard RGB. Confirm presets in Bambu Studio. No automatic AMS assignment or printer control. Optional Studio probes discard temporary toolpaths.
 > - Outputs are **never production-approved** without slicer review (Bambu Studio) and a physical test print where functionally critical.
 
 ## Supported AI Coding Agents
@@ -77,7 +77,28 @@ The estimate uses Blender for PNG and JPEG. SVG paint extraction uses the Python
 ./scripts/generate.sh --script tests/fixtures/bench_01_calibration_cube.py --name cube20 --width 20 --depth 20 --height 20
 ```
 
-### 3. Run the 8-Case Benchmark Acceptance Suite
+### 3. Try an image-based job and compare revisions
+
+For transparent artwork matching the top view, supply the actual dimensions.
+For other cutouts use the matching front/back/left/right view. Omit the
+silhouette flags for photos, SVGs, opaque backgrounds and perspective artwork.
+
+```bash
+./scripts/generate.sh input/emblem.png --agent codex --type relief_25d \
+  --width 50 --depth 28 --height 4.2 --silhouette-view top --min-iou 0.85
+python3 scripts/regression.py output/BEFORE output/AFTER
+```
+
+The optional mask test compares the first PNG against one transparent
+Workbench preview. It preserves aspect ratio and normalizes translation
+and scale. The default 0.85 threshold is a starting heuristic. In automatic
+mode low overlap feeds signed band errors back into the next generation
+attempt within the existing limit. Explicit scripts and validation-only
+jobs report diagnostics without editing source. A missing mask or low final
+overlap requires review. Inspect all views, holes, scale and face paint
+separately. See [skill integration and evaluation](docs/SKILL_INTEGRATION.md).
+
+### 4. Run the 8-Case Benchmark Acceptance Suite
 ```bash
 ./tests/run_benchmarks.sh
 ```
@@ -88,7 +109,7 @@ Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdli
 - [AGENTS.md](AGENTS.md) — Universal shared engineering rules (single source of truth).
 - [CLAUDE.md](CLAUDE.md), [GEMINI.md](GEMINI.md), [.github/copilot-instructions.md](.github/copilot-instructions.md), [.cursor/rules/inut-3d-studio.mdc](.cursor/rules/inut-3d-studio.mdc) — Thin cross-agent bridges pointing to `AGENTS.md` and `.agents/skills/`.
 - [.codex/config.toml](.codex/config.toml) — Optional project-local Codex sandbox config (`workspace-write`).
-- `.agents/skills/` — Eight portable Agent Skills (`image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`, `retro`).
+- [16 project skills](.agents/skills/) — [workflow routes and provenance](docs/SKILL_INTEGRATION.md).
 - [prompt.md](prompt.md) — Copy-paste reusable prompt playbook for interactive AI coding agent sessions.
 - `profiles/bambu_a1_petg.json` — Configurable Bambu Lab A1 PETG (0.4 mm nozzle) limits.
 - `scripts/` — `doctor.sh`, `generate.sh`, `orchestrate.py`, `run_pipeline_blender.py`, and `scripts/lib/` (`agent_adapters.py`, `common.py`, `blender_common.py`, `validate_mesh.py`, `render_views.py`, `export_artifacts.py`, `threemf.py`).
@@ -111,3 +132,41 @@ Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<
 - `2` — `NEEDS_REVIEW` (draft mode, approximate warnings, interactive handoff, or visual review unavailable/inconclusive)
 - `1` — `FAIL` (execution failure or deterministic mesh/dimension/export failure)
 - `64` — Invalid CLI arguments or unsupported input files
+
+## Optional Bambu Studio trial slice
+
+For an integrated trial add `--studio-config profiles/studio-a1.example.json`
+to generate.sh. Confirm the example matches your actual plate, presets and
+installation first. The probe runs once after final geometry validation and
+skips failed jobs. It never upgrades a job. Missing Studio, a failed probe,
+or incomplete effective settings require review. Inspect logs/studio.json
+for per-plate time_s and weight_g (null if unavailable). These estimates
+cover the single-material combined STL only.
+
+To use custom resolved presets, omit profiles_root from a local copy of the
+config and set machine/process/filament to JSON paths relative to that copy.
+For a standalone probe use three trusted, fully resolved JSON configurations
+(machine, process and filament). The repository manufacturing limits JSON is
+not a slicer preset. Replace the example bed with the actual plate.
+
+```bash
+python3 scripts/bambu_preflight.py output/YOUR_JOB \
+  --machine /path/to/a1.json --process /path/to/process.json \
+  --filament /path/to/petg.json --bed "Textured PEI Plate"
+```
+
+Set BAMBU_CLI to the absolute executable path if discovery fails. The command
+checks A1, 0.4 mm, PETG and layer height fields, then asks Studio to slice
+model.stl in a temporary directory. Exit 0 means Studio completed and the ZIP
+contains nonempty plate G-code. Exit 2 means unverified. Temporary toolpaths
+are discarded. Review effective settings and color projects separately in Studio.
+The probe never changes the job verdict or sends a print.
+
+Custom visual adapters must now report actual reference inspection, all six
+view names, confidence and findings per the [review skill](.agents/skills/multiview-visual-recheck/SKILL.md).
+Older verdict-only responses yield NEEDS_REVIEW.
+
+Design references: [Blender headless practices](https://github.com/MartinRapcan/blender-claude-skill),
+[reference comparison](https://github.com/majidmanzarpour/blender-game-skills),
+[Bambu CLI usage](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
+and [3MF workflow](https://github.com/tkoenig/agent-skills/blob/main/skills/bambu-3mf/SKILL.md).

@@ -33,3 +33,6 @@ Use when `specification.json` classifies the job as `relief_25d` (SVG inputs, lo
 - All exported parts are watertight, manifold, positively oriented, and match requested width/depth/thickness within profile tolerance.
 - SVG contour geometry preserves the intended closed silhouette without degenerate spikes or open boundaries.
 - Through-holes (if specified) cleanly penetrate the full base thickness with zero internal self-intersections.
+
+## Related workflow
+For transparent artwork compare the top projection using [silhouette comparison](../silhouette-comparison/SKILL.md). Verify holes separately.

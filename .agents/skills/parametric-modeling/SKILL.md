@@ -28,3 +28,6 @@ Use when `specification.json` classifies the job as `parametric` (mounting plate
 - Outer dimensions match `specification.json` within `±0.2 mm` (typically `< 0.01 mm` in CAD).
 - Through-holes pass cleanly all the way through the part with zero internal faces or non-manifold rims.
 - Script parameters can be adjusted and re-run to reproduce updated dimensions cleanly without manual mesh edits.
+
+## Related workflow
+For changing repeat counts, follow [Geometry Nodes](../blender-geometry-nodes/SKILL.md) and test both extreme counts.

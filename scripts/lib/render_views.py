@@ -38,7 +38,7 @@ def _configure_workbench(scene: bpy.types.Scene, resolution: int) -> None:
     shading.background_color = (0.92, 0.93, 0.95)
 
 
-def render_multiview_previews(output_dir: Path, resolution: int = 640) -> Dict[str, str]:
+def render_multiview_previews(output_dir: Path, resolution: int = 640, transparent_view=None) -> Dict[str, str]:
     """Render 6 canonical Workbench views into output_dir and return view->path map."""
     scene = bpy.context.scene
     objs = get_printable_mesh_objects(scene)
@@ -90,6 +90,7 @@ def render_multiview_previews(output_dir: Path, resolution: int = 640) -> Dict[s
     rendered: Dict[str, str] = {}
     try:
         for view_name, cam_type, offset_dir, ortho_scale, explicit_euler in views:
+            scene.render.film_transparent = view_name == transparent_view
             cam_data.type = cam_type
             if cam_type == "ORTHO":
                 cam_data.ortho_scale = max(ortho_scale or max_dim, 1e-3)

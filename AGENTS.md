@@ -3,7 +3,7 @@
 All AI coding agents (Codex CLI, Claude Code, OpenCode, Antigravity, Gemini CLI, Cursor, Windsurf, GitHub Copilot, or custom local agents) and all project skills in this repository inherit the shared rules below. Skills and agent-specific bridge files MUST NOT duplicate these rules; they only point here or define skill-specific triggers, constraints, workflows, and acceptance criteria.
 
 ## 1. Environment & Tooling Boundaries
-- **Approved Stack**: Any local AI coding agent (CLI or IDE-integrated), Blender LTS (`--background --factory-startup --python-exit-code 1`), Blender bundled Python, and Python standard library only.
+- **Approved Stack**: Any local AI coding agent (CLI or IDE-integrated), Blender LTS (`--background --factory-startup --python-exit-code 1`), Blender bundled Python, and Python standard library. An optional separate trial slice may invoke the locally installed Bambu Studio CLI.
 - **Forbidden**: External Image-to-3D APIs, paid third-party 3D generation services, external Python packages (`pip install`), Docker, required MCP servers, or modifying global user agent configs (`~/.codex/*`, `~/.claude/*`, `~/.config/*`, etc.).
 - **Permissions**: Use workspace-scoped write permissions (`workspace-write` / `acceptEdits` / `accept-edits`). Never require sandbox bypass or permission-skip flags as default.
 - **Honest Capability Boundaries**:

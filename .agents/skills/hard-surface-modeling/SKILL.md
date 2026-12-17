@@ -30,3 +30,6 @@ For a wide seat or rail, compare print orientation and use `add_corner_brace` fr
 - Every printed part is manifold, positive-volume, free of self-intersections and disconnected fragments, and sits flat on `Z = 0.0`.
 - Overall dimensions match `specification.json` within profile tolerance (`±0.2 mm` or `0.5%`).
 - Overhang risks (such as underside horizontal rails or seats) are either chamfered/mitigated or explicitly documented in `validation.json` and `report.md` for slicer support review.
+
+## Related workflow
+Use [headless tools](../blender-headless-tools/SKILL.md) for applied bevels. Inspect contact after beveling, especially around legs and mounting bosses.

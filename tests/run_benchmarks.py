@@ -206,13 +206,13 @@ def main() -> int:
     out_root = PROJECT_ROOT / "output" / "benchmarks"
     out_root.mkdir(parents=True, exist_ok=True)
 
-    # First run unit tests for stdlib 3MF & CLI validation
+    # Allow for real Workbench renders and repair-loop integration tests
     unit_proc = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", str(PROJECT_ROOT / "tests"), "-p", "test_*.py", "-v"],
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=240,
     )
     unit_passed = unit_proc.returncode == 0
     print(f"[UNIT] unittest discover passed={unit_passed}")

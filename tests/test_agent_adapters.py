@@ -61,6 +61,8 @@ elif stage.startswith("03_visual_recheck"):
     rev_path.write_text(json.dumps({
         "verdict": "PASS",
         "confidence": "high",
+        "reference_images_inspected": True,
+        "inspected_views": ["front", "back", "left", "right", "top", "perspective"],
         "findings": ["Silhouette and 30x30x10mm proportions match mock specification."],
         "script_fixes": []
     }, indent=2), encoding="utf-8")
