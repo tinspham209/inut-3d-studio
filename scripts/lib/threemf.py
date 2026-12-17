@@ -1,0 +1,296 @@
+"""Minimal standards-compliant geometry-only 3MF exporter & verifier (Python stdlib only).
+
+Implements the 3MF Core Specification (http://schemas.microsoft.com/3dmanufacturing/core/2015/02)
+in millimeter units using only zipfile and xml.etree.ElementTree.
+
+Scope boundary:
+- Exports evaluated, triangulated mesh geometry for one or more distinct objects/parts.
+- Does NOT embed Bambu Studio slicing profiles, G-code, or AMS filament configuration.
+"""
+
+from __future__ import annotations
+
+import math
+import zipfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Sequence, Tuple
+
+
+NS_3MF_CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+NS_CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+NS_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+REL_TYPE_3DMODEL = "http://schemas.microsoft.com/3dmanufacturing/2010/06/3dmodel"
+
+CONTENT_TYPES_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>
+"""
+
+RELS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2010/06/3dmodel"/>
+</Relationships>
+"""
+
+
+def _fmt_coord(value: float) -> str:
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite coordinate in 3MF export: {value!r}")
+    if abs(value) < 1e-9:
+        value = 0.0
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def write_3mf(
+    output_path: Path,
+    objects: Sequence[Dict[str, Any]],
+    *,
+    title: str = "INUT 3D Studio Model",
+    description: str = "Geometry-only 3MF in millimeters. Does not include Bambu Studio slicing settings or AMS configuration.",
+) -> Dict[str, Any]:
+    """Write a geometry-only millimeter 3MF file from evaluated triangulated mesh data.
+
+    Each item in `objects` must be a dict with:
+      - `name`: str
+      - `vertices`: Sequence[Tuple[float, float, float]] in world millimeters
+      - `triangles`: Sequence[Tuple[int, int, int]] (0-based vertex indices)
+    """
+    if not objects:
+        raise ValueError("Cannot write 3MF with zero mesh objects.")
+
+    ET.register_namespace("", NS_3MF_CORE)
+    model_el = ET.Element(
+        f"{{{NS_3MF_CORE}}}model",
+        {
+            "unit": "millimeter",
+            "{http://www.w3.org/XML/1998/namespace}lang": "en-US",
+        },
+    )
+
+    meta_items = [
+        ("Title", title),
+        ("Application", "INUT 3D Studio (stdlib geometry-only 3MF)"),
+        ("Description", description),
+    ]
+    for m_name, m_val in meta_items:
+        m_el = ET.SubElement(model_el, f"{{{NS_3MF_CORE}}}metadata", {"name": m_name})
+        m_el.text = m_val
+
+    resources_el = ET.SubElement(model_el, f"{{{NS_3MF_CORE}}}resources")
+    build_el = ET.SubElement(model_el, f"{{{NS_3MF_CORE}}}build")
+
+    total_verts = 0
+    total_tris = 0
+    exported_objects: List[Dict[str, Any]] = []
+
+    for idx, obj in enumerate(objects, start=1):
+        name = str(obj.get("name") or f"Object_{idx}")
+        verts = obj.get("vertices") or []
+        tris = obj.get("triangles") or []
+        if not verts or not tris:
+            raise ValueError(f"3MF object '{name}' has empty vertices or triangles.")
+
+        obj_el = ET.SubElement(
+            resources_el,
+            f"{{{NS_3MF_CORE}}}object",
+            {"id": str(idx), "name": name, "type": "model"},
+        )
+        mesh_el = ET.SubElement(obj_el, f"{{{NS_3MF_CORE}}}mesh")
+        verts_el = ET.SubElement(mesh_el, f"{{{NS_3MF_CORE}}}vertices")
+
+        for x, y, z in verts:
+            ET.SubElement(
+                verts_el,
+                f"{{{NS_3MF_CORE}}}vertex",
+                {"x": _fmt_coord(float(x)), "y": _fmt_coord(float(y)), "z": _fmt_coord(float(z))},
+            )
+
+        tris_el = ET.SubElement(mesh_el, f"{{{NS_3MF_CORE}}}triangles")
+        n_verts = len(verts)
+        for v1, v2, v3 in tris:
+            i1, i2, i3 = int(v1), int(v2), int(v3)
+            if not (0 <= i1 < n_verts and 0 <= i2 < n_verts and 0 <= i3 < n_verts):
+                raise ValueError(f"Triangle index out of bounds in object '{name}': {(i1, i2, i3)} / {n_verts}")
+            if i1 == i2 or i2 == i3 or i1 == i3:
+                raise ValueError(f"Degenerate triangle index tuple in object '{name}': {(i1, i2, i3)}")
+            ET.SubElement(
+                tris_el,
+                f"{{{NS_3MF_CORE}}}triangle",
+                {"v1": str(i1), "v2": str(i2), "v3": str(i3)},
+            )
+
+        ET.SubElement(build_el, f"{{{NS_3MF_CORE}}}item", {"objectid": str(idx)})
+        total_verts += len(verts)
+        total_tris += len(tris)
+        exported_objects.append({"id": idx, "name": name, "vertices": len(verts), "triangles": len(tris)})
+
+    xml_bytes = ET.tostring(model_el, encoding="utf-8", xml_declaration=True)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", CONTENT_TYPES_XML.encode("utf-8"))
+        zf.writestr("_rels/.rels", RELS_XML.encode("utf-8"))
+        zf.writestr("3D/3dmodel.model", xml_bytes)
+
+    return {
+        "path": str(output_path),
+        "unit": "millimeter",
+        "object_count": len(exported_objects),
+        "total_vertices": total_verts,
+        "total_triangles": total_tris,
+        "objects": exported_objects,
+        "size_bytes": output_path.stat().st_size,
+        "geometry_only": True,
+        "bambu_slicer_or_ams_metadata": False,
+    }
+
+
+def verify_3mf(path: Path) -> Dict[str, Any]:
+    """Re-open and validate a 3MF ZIP/XML archive using Python stdlib only."""
+    result: Dict[str, Any] = {
+        "valid": False,
+        "path": str(path),
+        "errors": [],
+        "unit": None,
+        "object_count": 0,
+        "build_item_count": 0,
+        "total_vertices": 0,
+        "total_triangles": 0,
+        "objects": [],
+        "bbox_min_mm": None,
+        "bbox_max_mm": None,
+        "dimensions_mm": None,
+    }
+    if not path.is_file():
+        result["errors"].append(f"3MF file does not exist: {path}")
+        return result
+
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                result["errors"].append(f"Corrupt ZIP entry: {bad}")
+                return result
+            names = set(zf.namelist())
+            required = {"[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"}
+            missing = sorted(required - names)
+            if missing:
+                result["errors"].append(f"Missing required 3MF archive entries: {missing}")
+                return result
+
+            # Parse Content Types and rels to verify well-formed XML
+            ET.fromstring(zf.read("[Content_Types].xml"))
+            rels_root = ET.fromstring(zf.read("_rels/.rels"))
+            rel_ok = any(
+                el.attrib.get("Target", "").lstrip("/") == "3D/3dmodel.model"
+                and el.attrib.get("Type") == REL_TYPE_3DMODEL
+                for el in rels_root
+            )
+            if not rel_ok:
+                result["errors"].append("_rels/.rels does not reference /3D/3dmodel.model with 3MF core relationship type.")
+
+            model_root = ET.fromstring(zf.read("3D/3dmodel.model"))
+    except Exception as exc:
+        result["errors"].append(f"Failed to read/parse 3MF archive: {exc}")
+        return result
+
+    unit = model_root.attrib.get("unit")
+    result["unit"] = unit
+    if unit != "millimeter":
+        result["errors"].append(f"Expected 3MF unit='millimeter', found {unit!r}")
+
+    ns = {"m": NS_3MF_CORE}
+    resources_el = model_root.find("m:resources", ns)
+    build_el = model_root.find("m:build", ns)
+    if resources_el is None or build_el is None:
+        result["errors"].append("3D/3dmodel.model missing <resources> or <build> element.")
+        return result
+
+    obj_ids = set()
+    g_min = [math.inf, math.inf, math.inf]
+    g_max = [-math.inf, -math.inf, -math.inf]
+
+    for obj_el in resources_el.findall("m:object", ns):
+        oid = obj_el.attrib.get("id")
+        oname = obj_el.attrib.get("name", f"id_{oid}")
+        if not oid:
+            result["errors"].append("Found <object> without id attribute.")
+            continue
+        obj_ids.add(oid)
+        mesh_el = obj_el.find("m:mesh", ns)
+        if mesh_el is None:
+            result["errors"].append(f"Object id={oid} missing <mesh>.")
+            continue
+        verts_el = mesh_el.find("m:vertices", ns)
+        tris_el = mesh_el.find("m:triangles", ns)
+        if verts_el is None or tris_el is None:
+            result["errors"].append(f"Object id={oid} missing <vertices> or <triangles>.")
+            continue
+
+        verts = []
+        o_min = [math.inf, math.inf, math.inf]
+        o_max = [-math.inf, -math.inf, -math.inf]
+        for v_el in verts_el.findall("m:vertex", ns):
+            vx = float(v_el.attrib["x"])
+            vy = float(v_el.attrib["y"])
+            vz = float(v_el.attrib["z"])
+            if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz)):
+                result["errors"].append(f"Non-finite vertex in object id={oid}.")
+                continue
+            verts.append((vx, vy, vz))
+            for ax, val in enumerate((vx, vy, vz)):
+                if val < o_min[ax]:
+                    o_min[ax] = val
+                if val > o_max[ax]:
+                    o_max[ax] = val
+                if val < g_min[ax]:
+                    g_min[ax] = val
+                if val > g_max[ax]:
+                    g_max[ax] = val
+
+        n_verts = len(verts)
+        tri_count = 0
+        for t_el in tris_el.findall("m:triangle", ns):
+            v1 = int(t_el.attrib["v1"])
+            v2 = int(t_el.attrib["v2"])
+            v3 = int(t_el.attrib["v3"])
+            if not (0 <= v1 < n_verts and 0 <= v2 < n_verts and 0 <= v3 < n_verts):
+                result["errors"].append(f"Out-of-range triangle index in object id={oid}: {(v1, v2, v3)}")
+            tri_count += 1
+
+        o_dims = [round(o_max[i] - o_min[i], 4) for i in range(3)] if verts else [0.0, 0.0, 0.0]
+        result["objects"].append(
+            {
+                "id": oid,
+                "name": oname,
+                "vertices": n_verts,
+                "triangles": tri_count,
+                "dimensions_mm": o_dims,
+            }
+        )
+        result["total_vertices"] += n_verts
+        result["total_triangles"] += tri_count
+
+    build_items = build_el.findall("m:item", ns)
+    result["object_count"] = len(result["objects"])
+    result["build_item_count"] = len(build_items)
+
+    for item in build_items:
+        ref_id = item.attrib.get("objectid")
+        if ref_id not in obj_ids:
+            result["errors"].append(f"<build><item objectid='{ref_id}'> references missing object.")
+
+    if result["object_count"] == 0 or result["build_item_count"] == 0:
+        result["errors"].append("3MF contains zero objects or zero build items.")
+
+    if all(math.isfinite(x) for x in g_min + g_max):
+        result["bbox_min_mm"] = [round(v, 4) for v in g_min]
+        result["bbox_max_mm"] = [round(v, 4) for v in g_max]
+        result["dimensions_mm"] = [round(g_max[i] - g_min[i], 4) for i in range(3)]
+
+    result["valid"] = len(result["errors"]) == 0
+    return result

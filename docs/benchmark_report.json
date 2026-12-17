@@ -1,0 +1,222 @@
+{
+  "timestamp_utc": "2026-12-17T07:24:46+00:00",
+  "all_passed": true,
+  "unit_tests_passed": true,
+  "benchmarks_passed": 8,
+  "benchmarks_total": 8,
+  "image_based_fidelity_tested": false,
+  "image_based_fidelity_note": "All 8 benchmarks verify geometry generation, SVG closed contours, mesh/printability validation, STL/3MF unit conversion & multi-part export, exit codes, and 6-view Workbench preview rendering. Live multimodal AI reference-image fidelity is tested only when an authenticated AI coding agent runs with real reference images.",
+  "total_elapsed_sec": 12.17,
+  "benchmarks": [
+    {
+      "id": "bench_01",
+      "title": "20mm Calibration Cube",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 1.01,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142436_bench01_cube20_ab96",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[20.0, 20.0, 20.0] matches target [20.0, 20.0, 20.0]",
+        "3MF verified (unit=millimeter, objects=1, dims=[20.0, 20.0, 20.0])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_02",
+      "title": "50mm Layered Relief Keychain (SVG Closed Contour)",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 1.19,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142437_bench02_keychain50_8812",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        50.0,
+        28.0,
+        4.2
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[50.0, 28.0, 4.2] matches target [50.0, 28.0, 4.2]",
+        "3MF verified (unit=millimeter, objects=1, dims=[50.0, 28.0, 4.2])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_03",
+      "title": "Hard-Surface Miniature Chair",
+      "passed": true,
+      "exit_code": 2,
+      "elapsed_sec": 1.23,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142438_bench03_chair_7844",
+      "overall_validation_status": "NEEDS_REVIEW",
+      "measured_dims_mm": [
+        32.0,
+        32.0,
+        56.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=2 in [0, 2]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "Approximate overhang warning honestly surfaced (`guarantee: false`)",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[32.0, 32.0, 56.0] matches target [32.0, 32.0, 56.0]",
+        "3MF verified (unit=millimeter, objects=1, dims=[32.0, 32.0, 56.0])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_04",
+      "title": "Simple Organic Mascot",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 1.44,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142439_bench04_mascot_55f8",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        34.8217,
+        32.3117,
+        52.0542
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0, 2]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "3MF verified (unit=millimeter, objects=1, dims=[34.8217, 32.3117, 52.0542])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_05",
+      "title": "Parametric Plate with Through-Hole (60x40x4mm, 12mm bore)",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 1.12,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142441_bench05_plate_hole_fda7",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        60.0,
+        40.0,
+        4.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[60.0, 40.0, 4.0] matches target [60.0, 40.0, 4.0]",
+        "3MF verified (unit=millimeter, objects=1, dims=[60.0, 40.0, 4.0])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_06",
+      "title": "Invalid Mesh Rejection Test",
+      "passed": true,
+      "exit_code": 1,
+      "elapsed_sec": 1.04,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142442_bench06_invalid_mesh_11df",
+      "overall_validation_status": "FAIL",
+      "measured_dims_mm": [
+        57.0,
+        20.0,
+        25.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=1 in [1]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 4 (>= 3 as expected)",
+        "check `watertight_manifold` correctly returned FAIL",
+        "check `applied_transforms_and_grounding` correctly returned FAIL",
+        "check `disconnected_components` correctly returned FAIL",
+        "No approximate check marked as guaranteed PASS",
+        "3MF verified (unit=millimeter, objects=1, dims=[57.0, 20.0, 25.0])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_07",
+      "title": "Export Unit-Conversion Regression (Meter Scene -> 20mm STL/3MF)",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 1.09,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142443_bench07_unit_regression_b505",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        20.0,
+        20.0,
+        20.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[20.0, 20.0, 20.0] matches target [20.0, 20.0, 20.0]",
+        "3MF verified (unit=millimeter, objects=1, dims=[20.0, 20.0, 20.0])"
+      ],
+      "failures": []
+    },
+    {
+      "id": "bench_08",
+      "title": "Multi-Part 3MF Export Test (2 Distinct Objects)",
+      "passed": true,
+      "exit_code": 0,
+      "elapsed_sec": 0.98,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142444_bench08_multipart_3mf_fdac",
+      "overall_validation_status": "PASS",
+      "measured_dims_mm": [
+        68.0,
+        28.0,
+        4.0
+      ],
+      "image_fidelity_tested": false,
+      "assertions": [
+        "exit_code=0 in [0]",
+        "All 14 required artifacts + 6 PNG previews present",
+        "deterministic_failures == 0",
+        "No approximate check marked as guaranteed PASS",
+        "dimensions_mm=[68.0, 28.0, 4.0] matches target [68.0, 28.0, 4.0]",
+        "3MF verified (unit=millimeter, objects=2, dims=[68.0, 28.0, 4.0])"
+      ],
+      "failures": []
+    }
+  ],
+  "cli_mode_tests": [
+    {
+      "name": "cli_validate_only_mode",
+      "passed": true,
+      "exit_code": 0,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142445_cli_validate_only_add4",
+      "note": "Validated existing model.blend into a new non-overwriting job directory."
+    },
+    {
+      "name": "cli_plan_only_mode",
+      "passed": true,
+      "exit_code": 2,
+      "job_dir": "/Users/tin.phamv/work/personal/inut-3d-studio/output/benchmarks/20261217_142446_cli_plan_only_06f2",
+      "note": "Executed --plan-only --agent none on SVG input, generating specification.json and portable IDE/CLI prompt pack."
+    }
+  ]
+}

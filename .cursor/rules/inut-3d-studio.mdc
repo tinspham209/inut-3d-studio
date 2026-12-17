@@ -1,0 +1,6 @@
+---
+description: INUT 3D Studio shared engineering rules and skills pointer
+alwaysApply: true
+---
+
+Follow all shared engineering rules, millimeter coordinate conventions, untrusted-input policies, and Bambu Lab A1 PETG manufacturing standards in `AGENTS.md` and the workflow skills under `.agents/skills/*/SKILL.md`. Do not duplicate rules here.

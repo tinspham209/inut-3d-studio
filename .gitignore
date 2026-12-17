@@ -1,0 +1,14 @@
+# OS and editor noise
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+*.tmp
+
+# Generated job outputs (never overwrite or commit transient runs by default)
+output/*
+!output/.gitkeep
+
+# Local scratch
+*.blend1
+*.blend2

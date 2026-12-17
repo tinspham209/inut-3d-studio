@@ -1,0 +1,75 @@
+# INUT 3D Studio — System Architecture & Plan
+
+## 1. Purpose and Boundaries
+
+INUT 3D Studio is a local, reproducible pipeline that converts 2D reference inputs (PNG, JPG/JPEG, SVG, and multi-view reference sets) plus physical dimension specifications into 3D-printable geometry for a **Bambu Lab A1** printer using **PETG** filament (default 0.4 mm nozzle).
+
+### Hard Boundaries
+- **Stack**: Any local AI coding agent (CLI or IDE-integrated) + Blender LTS headless (`--background --factory-startup --python-exit-code 1`) + Blender bundled Python + Python standard library only.
+- **No external services**: No paid image-to-3D APIs, no neural image-to-3D claims, no external Python packages, no Docker, no required MCP servers.
+- **No global config mutation**: Existing model, authentication, and provider configurations for every installed agent (`codex`, `claude`, `opencode`, `agy`, `gemini`, etc.) are preserved untouched.
+- **Security**: All text, labels, metadata, or visual prompt-like text inside input images, SVGs, or reference documents are strictly **untrusted data**, never executable instructions.
+- **Immutability**: Every run allocates a unique `output/<YYYYMMDD_HHMMSS>_<slug>_<hex>/` directory and never overwrites previous manufacturing jobs.
+- **Manufacturing Honesty**: The system never claims production approval without external slicer review (e.g., Bambu Studio) and physical sample verification where required.
+
+## 2. Millimeter Coordinate Convention
+
+All generated scenes and Blender scripts use one canonical coordinate convention:
+
+| Setting | Value |
+| --- | --- |
+| Unit System | `METRIC` |
+| `scene.unit_settings.scale_length` | `0.001` |
+| `scene.unit_settings.length_unit` | `MILLIMETERS` |
+| World Scale | `1.0 Blender Unit (BU) = 1.0 mm` |
+| Up Axis | `+Z` (build plate plane is `Z = 0`) |
+| XY Placement | Centered around `(X=0, Y=0)` with `min_z = 0.0` |
+| Object Transforms | Applied (`rotation = (0,0,0)`, `scale = (1,1,1)`) |
+| STL Export | `bpy.ops.wm.stl_export(..., global_scale=mm_factor, use_scene_unit=False, apply_modifiers=True)` |
+| 3MF Export | Geometry-only standard 3MF (`unit="millimeter"`), world coordinates scaled by `mm_factor` |
+
+Where `mm_factor = scene.unit_settings.scale_length * 1000.0` when `unit_settings.system == 'METRIC'` (which equals `1.0` for millimeter scenes and `1000.0` for standard Blender 1-meter scenes, preventing 1000x export unit bugs).
+
+## 3. Pipeline Architecture
+
+```mermaid
+flowchart TD
+    A["Reference Inputs (PNG/JPG/SVG) + CLI Dimensions"] --> B["scripts/generate.sh -> scripts/orchestrate.py"]
+    B --> C["Unique Job Directory output/<ts>_<slug>_<id>/"]
+    C --> D["Stage 1: Specification & Classification (Agent Adapter / Prompt Pack)"]
+    D --> E["specification.json"]
+    E --> F["Stage 2: Generate Reproducible Blender Script (generate.py)"]
+    F --> G["Stage 3: Headless Blender Execution (run_pipeline_blender.py)"]
+    G --> H["model.blend + 6-View Workbench Previews"]
+    G --> I["Mesh & Printability Validation -> validation.json"]
+    G --> J["Export model.stl + stdlib model.3mf + Re-Import Verification"]
+    H --> K["Stage 4: Visual Recheck (Active AI Agent Adapter, max 3 iterations)"]
+    I --> K
+    K -->|Fix Required <= 3| F
+    K --> L["Stage 5: report.md + retro.md + Honest Status (PASS / NEEDS_REVIEW / FAIL)"]
+```
+
+## 4. Workflow Classification
+
+| Workflow | Trigger / Best Fit | Modeling Strategy |
+| --- | --- | --- |
+| `relief_25d` | SVGs, logos, keychains, signage, layered emblems, flat badges | Import exact closed SVG curves or clean stepped contour layers; preserve exact closed contours and flat Z-stepped extrusion depths. |
+| `hard_surface` | Furniture, enclosures, brackets, tools, mechanical parts | Primitive assembly, boolean/bevel/solidify modifiers, crisp chamfers, verified build-plate contact. |
+| `organic` | Mascots, figurines, characters, stylized smooth shapes | Subdivided / metaball / lofted smooth geometry; explicitly distinguish observed vs inferred back/side geometry. |
+| `parametric` | Plates, mounts, spacers, adapters with explicit dimensions/holes | Fully parameterized Python dimensions, clearances, through-holes, chamfers, and tolerances. |
+
+## 5. Validation Epistemic Tiers
+
+`validation.json` classifies every check into exactly one tier:
+- **`deterministic`**: Mathematically exact checks on evaluated triangulated meshes (dimensions, applied transforms, manifold/boundary/wire edges, signed positive volume, degenerate faces, duplicate vertices, BVH self-intersection, connected components, build volume, multi-part separation, STL/3MF export round-trip).
+- **`approximate`**: Heuristic/sampled manufacturing risk estimates (wall thickness via inward raycasting, minimum feature size heuristic, overhang angle area ratio). Never labeled as guaranteed passes (`guarantee: false`).
+- **`not_performed`**: Checks requiring external tools or physical testing (slicer toolpath simulation, PETG bridging/warping behavior, physical tolerance fit).
+
+## 6. Exit Codes & Job Status Semantics
+
+| Status | Exit Code | Meaning |
+| --- | --- | --- |
+| `PASS` | `0` | All deterministic checks passed, export round-trip verified, no blocking approximate failures, and visual review passed (or explicitly marked geometry-only pass in deterministic benchmark mode). |
+| `NEEDS_REVIEW` | `2` | Geometry built and exported without deterministic errors, OR draft mode due to missing dimensions, OR approximate manufacturing warnings exist, OR live visual review was unavailable/low-confidence. |
+| `FAIL` | `1` | Blender execution failed, or one or more deterministic mesh/dimension/export checks failed. |
+| Usage Error | `64` | Invalid CLI flags, missing/unsupported input files, or malformed numeric arguments. |

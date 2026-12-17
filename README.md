@@ -1,0 +1,99 @@
+# INUT 3D Studio
+
+Agent-agnostic, local, reproducible image-to-printable-3D-model pipeline engineered for **macOS Apple Silicon**, **Blender LTS (headless)**, **any local AI coding agent**, and **Bambu Lab A1 (PETG, 0.4 mm nozzle)**.
+
+> **Scope & Honesty Boundaries**
+> - Works with **any local AI coding agent** (`codex`, `claude`, `opencode`, `agy`, `gemini`, `--agent custom`, or interactive IDE agents via `--agent none`) plus Blender LTS, Blender bundled Python, and Python standard library only.
+> - Does **not** claim neural image-to-3D reconstruction.
+> - Exported `.3mf` files are **geometry-only** (millimeter standard 3MF Core) and do **not** embed Bambu Studio slicing settings or AMS configuration.
+> - Outputs are **never production-approved** without slicer review (Bambu Studio) and a physical test print where functionally critical.
+
+## Supported AI Coding Agents
+
+| `--agent` | Target Tool | Image Input / Inspection | Permissions Mode |
+| --- | --- | --- | --- |
+| `auto` *(default)* | First installed local CLI (`INUT_AGENT_ORDER`: `codex,claude,opencode,agy,gemini`), else `none` | Adapter-native | Safe workspace-scoped |
+| `codex` | OpenAI Codex CLI (`codex exec`) | Native `-i <image>` | `--sandbox workspace-write` |
+| `claude` | Claude Code CLI (`claude -p`) | Native `Read` tool on workspace paths | `--permission-mode acceptEdits` |
+| `opencode` | OpenCode CLI (`opencode run`) | Native `-f <image>` | Workspace `--dir` |
+| `agy` | Antigravity CLI (`agy -p`) | Native `read_file` on workspace paths | `--mode accept-edits` |
+| `gemini` | Gemini CLI (`gemini -p`) | Workspace image paths | Default user config |
+| `custom` | Any CLI or wrapper via `--agent-cmd` / `INUT_AGENT_CMD` | `{images}` / `INUT_IMAGES` + `{prompt_file}` | User-controlled |
+| `none` | Any IDE agent (Cursor, Windsurf, Copilot, Antigravity IDE, Claude Code TUI) or manual workflow | Writes `<job_dir>/prompts/*.md` | No CLI subprocess |
+
+> **Zero Global Config Mutation**: INUT 3D Studio never modifies `~/.codex/*`, `~/.claude/*`, or any global user agent config. Pass `--model <id>` or set `INUT_AGENT_MODEL` only when you want a per-run override.
+
+## Quick Start
+
+### 1. Run Multi-Agent Environment Doctor
+```bash
+./scripts/doctor.sh
+# Or probe a specific agent backend:
+./scripts/doctor.sh --agent claude
+./scripts/doctor.sh --skip-live-agent
+```
+Verifies Apple Silicon architecture, Blender headless discovery, Python API compatibility, nonzero exit codes on exceptions, STL unit fidelity, Workbench rendering, and all locally installed AI coding agents. Results are saved to [docs/DOCTOR_REPORT.md](docs/DOCTOR_REPORT.md) and `docs/doctor_report.json`.
+
+### 2. Generate a Printable 3D Model
+```bash
+# Auto-detect available local AI coding agent
+./scripts/generate.sh input/reference.png --name sample --width 50 --type auto
+
+# Explicitly pick your preferred AI coding agent
+./scripts/generate.sh input/reference.png --name sample --width 50 --agent claude
+./scripts/generate.sh input/reference.png --name sample --width 50 --agent opencode
+./scripts/generate.sh input/reference.png --name sample --width 50 --agent agy
+./scripts/generate.sh input/reference.png --name sample --width 50 --agent codex
+
+# Use ANY custom agent CLI or wrapper script
+./scripts/generate.sh input/reference.png --name sample --width 50 \
+  --agent custom --agent-cmd "my-agent --prompt-file {prompt_file} --out {output_file}"
+
+# Interactive / IDE agent handoff (Cursor, Windsurf, Copilot, etc.) — writes prompt pack in <job_dir>/prompts/
+./scripts/generate.sh input/reference.png --name sample --width 50 --agent none
+
+# Multiple reference images with explicit dimensions
+./scripts/generate.sh input/front.png input/side.png --name mascot --width 60 --height 80 --type organic
+
+# Plan-only mode (analysis + specification.json + prompt pack without Blender generation)
+./scripts/generate.sh input/reference.png --name sample --width 50 --plan-only
+
+# Validate-only mode on an existing .blend, .py, or job directory
+./scripts/generate.sh --validate-only output/<job_id>/model.blend
+
+# Deterministic Blender Python script execution through full validate -> render -> export pipeline
+./scripts/generate.sh --script tests/fixtures/bench_01_calibration_cube.py --name cube20 --width 20 --depth 20 --height 20
+```
+
+### 3. Run the 8-Case Benchmark Acceptance Suite
+```bash
+./tests/run_benchmarks.sh
+```
+Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdlib 3MF exporter and pluggable AI agent adapters (including an end-to-end custom agent loop test), and writes [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md).
+
+## Project Layout
+
+- [AGENTS.md](AGENTS.md) — Universal shared engineering rules (single source of truth).
+- [CLAUDE.md](CLAUDE.md), [GEMINI.md](GEMINI.md), [.github/copilot-instructions.md](.github/copilot-instructions.md), [.cursor/rules/inut-3d-studio.mdc](.cursor/rules/inut-3d-studio.mdc) — Thin cross-agent bridges pointing to `AGENTS.md` and `.agents/skills/`.
+- [.codex/config.toml](.codex/config.toml) — Optional project-local Codex sandbox config (`workspace-write`).
+- `.agents/skills/` — Seven portable Agent Skills (`image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`).
+- `profiles/bambu_a1_petg.json` — Configurable Bambu Lab A1 PETG (0.4 mm nozzle) limits.
+- `scripts/` — `doctor.sh`, `generate.sh`, `orchestrate.py`, `run_pipeline_blender.py`, and `scripts/lib/` (`agent_adapters.py`, `common.py`, `blender_common.py`, `validate_mesh.py`, `render_views.py`, `export_artifacts.py`, `threemf.py`).
+- `tests/` — Stdlib 3MF tests, multi-agent adapter tests, and 8-case manufacturing benchmark suite.
+- `docs/` — [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DOCTOR_REPORT.md](docs/DOCTOR_REPORT.md), [BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md), [RETRO.md](docs/RETRO.md).
+
+## Output Structure (Immutable Per Job)
+
+Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<hex>/` and never overwrites previous jobs:
+- `model.blend`, `model.stl`, `model.3mf`
+- `generate.py`, `specification.json`, `validation.json`
+- `report.md`, `retro.md`
+- `prompts/` (stage prompt packs usable by any CLI or IDE agent)
+- `previews/preview_{front,back,left,right,top,perspective}.png`
+- `logs/`
+
+## Exit Codes
+- `0` — `PASS`
+- `2` — `NEEDS_REVIEW` (draft mode, approximate warnings, interactive handoff, or visual review unavailable/inconclusive)
+- `1` — `FAIL` (execution failure or deterministic mesh/dimension/export failure)
+- `64` — Invalid CLI arguments or unsupported input files

@@ -1,0 +1,56 @@
+{
+  "profile_id": "bambu_a1_petg_04",
+  "printer": {
+    "name": "Bambu Lab A1",
+    "build_volume_mm": {
+      "x": 256.0,
+      "y": 256.0,
+      "z": 256.0
+    },
+    "bed_margin_mm": 4.0,
+    "nozzle_diameter_mm": 0.4,
+    "default_layer_height_mm": 0.2
+  },
+  "material": {
+    "name": "PETG",
+    "notes": [
+      "PETG exhibits higher stringing and slightly weaker steep overhang finish than PLA.",
+      "Prefer 45 deg or steeper self-supporting chamfers over abrupt overhangs.",
+      "Design mating clearances around 0.25-0.35 mm for snap/sliding fits."
+    ]
+  },
+  "coordinate_convention": {
+    "unit_system": "METRIC",
+    "scale_length": 0.001,
+    "length_unit": "MILLIMETERS",
+    "up_axis": "Z",
+    "build_plate_z_mm": 0.0
+  },
+  "tolerances": {
+    "dimension_tolerance_mm": 0.2,
+    "dimension_tolerance_ratio": 0.005,
+    "export_roundtrip_tolerance_mm": 0.05,
+    "transform_epsilon": 1e-5,
+    "duplicate_vertex_epsilon_mm": 1e-5,
+    "degenerate_face_area_mm2": 1e-6,
+    "degenerate_edge_length_mm": 1e-5,
+    "build_plate_z_tolerance_mm": 0.05
+  },
+  "printability_thresholds": {
+    "min_wall_thickness_fail_mm": 0.8,
+    "min_wall_thickness_warn_mm": 1.2,
+    "min_feature_size_fail_mm": 0.6,
+    "min_feature_size_warn_mm": 0.8,
+    "min_hole_diameter_warn_mm": 1.5,
+    "overhang_warn_angle_deg": 45.0,
+    "overhang_high_risk_angle_deg": 55.0,
+    "overhang_warn_area_ratio": 0.08,
+    "overhang_high_risk_area_ratio": 0.15,
+    "min_bed_contact_area_mm2": 16.0,
+    "part_clearance_warn_mm": 0.2
+  },
+  "validation_limits": {
+    "max_triangles_exact_self_intersection": 40000,
+    "wall_thickness_ray_samples_per_object": 400
+  }
+}

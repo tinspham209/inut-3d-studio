@@ -1,0 +1,6 @@
+# INUT 3D Studio — Project-local Codex CLI configuration
+# Intentionally preserves the user's global model, provider, and authentication settings.
+# Never sets danger-full-access or sandbox bypass by default.
+
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
