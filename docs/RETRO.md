@@ -46,3 +46,35 @@ Per `AGENTS.md`, manufacturing thresholds in `profiles/bambu_a1_petg.json` were 
 2. **Optional Contact-Sheet Generator (Pure Blender Compositor/Image API)**: Combine the 6 individual `preview_*.png` views into a single labeled `previews/contact_sheet.png` for quicker human review while keeping all 6 full-res views for Codex vision inspection.
 3. **Overhang Bridge vs Cantilever Distinction**: Enhance `validate_mesh.py`'s approximate overhang estimator to distinguish short PETG-printable bridges (`<= 12 mm` span supported on both ends) from unsupported cantilevers, while keeping the check explicitly tagged `category: "approximate", guarantee: false`.
 4. **Live Codex End-to-End Image Benchmark**: Once `codex login` or `CODEX_API_KEY` is configured on this workstation, add a dedicated live integration test in `tests/` that supplies a real PNG reference and verifies the full Codex spec → `generate.py` → 6-view visual recheck loop (with honest `image_fidelity_tested: true`).
+
+## 5. BIC J23 — thông số lòng case dùng lại khi chuyển size
+
+**Vùng ôm thân phôi rộng 22,50 mm, dày 11,80 mm.** Dùng [đường bao 169 điểm](bic-j23-cavity.json) trong trường `contour_mm` để dựng lòng case. Người dùng đã thử vừa phôi J23 với case VENOM. Các số đo lấy từ lòng case đó. Chưa đo trực tiếp thân và đầu bật lửa.
+
+### Mốc đo trên VENOM
+
+| Thông số | Giá trị |
+| --- | --- |
+| Nguồn | `input/VENOM-BIC-J23-FIN.3mf`, lưới `3D/Objects/object_41.model` trước khi đặt lên bàn |
+| Mặt tỳ đáy phôi | Z = −29,024 mm trong lưới nguồn |
+| Mặt cắt kín dùng làm chuẩn | Z = −28 mm, cao 1,024 mm so với mặt tỳ |
+| Tiết diện rộng × dày | 22,49695 × 11,79892 mm |
+| Tâm đường bao theo thứ tự Y, X | (−0,747105, 0,001920) mm |
+| Miệng VENOM tính từ mặt tỳ | Khoảng 57,3 mm ở phía thấp và 64,07 mm ở đỉnh cao nhất |
+
+### Cách chuyển case khác về J23
+
+1. Đọc từng cặp `[rộng, dày]` đã đưa về tâm (0, 0), giữ thứ tự và nối điểm cuối về điểm đầu. Trong hệ trục Nokia, đặt `X = rộng`, `Y = −dày` rồi dịch tới tâm lòng mới. Dùng chiều cao từ mặt tỳ đến miệng theo +Z.
+2. Dựng lại lòng theo đường bao trên. Chọn chiều sâu, dáng miệng và độ dày vỏ theo từng case. Tránh thu toàn bộ mẫu theo một hệ số hoặc cộng thêm độ hở lần nữa vào vùng ôm khi chưa thử.
+3. Đo lại các lát cắt trên file xuất và kiểm tra đường đưa phôi từ miệng tới mặt tỳ. Thử vòng cao 9 mm ở tỉ lệ 100% với cùng vật liệu và thiết lập in. Khi thử cả case, kiểm tra lực giữ và khoảng hở nút gas.
+
+### Ví dụ Nokia 3310, chưa thử phôi thật
+
+| Cao từ mặt tỳ | Thiết kế lòng Nokia |
+| --- | --- |
+| 0–6 mm và 45–51 mm | Hai dải giữ theo đúng đường bao VENOM |
+| 6–9 mm và 42–45 mm | Chuyển dần giữa dải giữ và đoạn giữa |
+| 9–42 mm | Nới 0,12 mm mỗi bên theo hai trục, đạt khoảng 22,74 × 12,04 mm |
+| 51 mm tới miệng | Loe dần, điểm cao nhất cách mặt tỳ 57 mm |
+
+Lỗ đẩy đáy Nokia khoảng 7,2 mm. Độ sâu 57 mm và hai dải giữ là lựa chọn riêng cho bản này. Sai lệch bán kính dưới 0,003 mm tại các hướng lấy mẫu ở dải giữ chỉ phản ánh độ khớp giữa hai mô hình số.
