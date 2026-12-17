@@ -10,6 +10,7 @@ Invoked inside Blender:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import runpy
 import sys
@@ -90,8 +91,10 @@ def main() -> int:
     if args.script or blend_in != blend_out:
         save_blend(blend_out)
     rendered_views: Dict[str, str] = {}
+    outline = (spec or {}).get("silhouette") or {}
     if not args.skip_render:
-        rendered_views = render_multiview_previews(previews_dir, resolution=args.resolution)
+        rendered_views = render_multiview_previews(
+            previews_dir, resolution=args.resolution, transparent_view=outline.get("view"))
 
     # Validate geometry while live scene is loaded
     validation = validate_scene(profile, specification=spec)
@@ -132,9 +135,22 @@ def main() -> int:
             validation["overall_status"] = "FAIL"
 
     validation["mesh_status"] = validation["overall_status"]
+    validation["profile_sha256"] = hashlib.sha256(args.profile.read_bytes()).hexdigest()
+    validation["preview_resolution"] = args.resolution
     validation["draft_mode"] = bool((spec or {}).get("draft_mode"))
     if validation["overall_status"] == "PASS" and (validation["draft_mode"] or args.skip_export):
         validation["overall_status"] = "NEEDS_REVIEW"
+    if outline:
+        from lib.silhouette import compare
+        view = outline["view"]
+        metric = compare(outline["reference"], rendered_views.get(view, ""), view, outline["minimum_iou"])
+        validation["silhouette"] = metric
+        validation["checks"].append(dict(metric, id="reference_silhouette"))
+        if metric["status"] != "PASS":
+            counter = "not_performed_count" if metric["status"] == "NOT_PERFORMED" else "approximate_warnings"
+            validation["summary"][counter] += 1
+            if validation["overall_status"] == "PASS":
+                validation["overall_status"] = "NEEDS_REVIEW"
     validation["rendered_previews"] = rendered_views
     save_json(validation_out, validation)
 

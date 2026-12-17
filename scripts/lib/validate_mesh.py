@@ -266,6 +266,27 @@ def _estimate_overhangs_and_bed_contact(
     }
 
 
+def _orientation_candidates(bm, low, high, warn_deg):
+    """Rank six axis-aligned orientations per part without transforming the scene."""
+    candidates = []
+    limit = math.sin(math.radians(warn_deg))
+    for axis in range(3):
+        for sign in (1, -1):
+            contact = exposed = 0.0
+            floor = low[axis] if sign == 1 else -high[axis]
+            for face in bm.faces:
+                down = -sign * face.normal[axis]
+                if down <= 0:
+                    continue
+                if down > .95 and all(sign * v.co[axis] <= floor + .15 for v in face.verts):
+                    contact += face.calc_area()
+                elif down > limit:
+                    exposed += face.calc_area()
+            candidates.append(dict(up=("+" if sign == 1 else "-") + "XYZ"[axis],
+                                   contact_mm2=round(contact, 3), steep_mm2=round(exposed, 3)))
+    return sorted(candidates, key=lambda c: (not c["contact_mm2"], c["steep_mm2"], -c["contact_mm2"]))
+
+
 def validate_scene(
     profile: Dict[str, Any],
     specification: Optional[Dict[str, Any]] = None,
@@ -481,6 +502,8 @@ def validate_scene(
                     "materials": mat_names,
                     "wall_thickness_approx": wt,
                     "overhang_approx": ov,
+                    "orientations_approx": _orientation_candidates(
+                        bm, omn, omx, float(thresh["overhang_warn_angle_deg"])),
                 }
             )
 

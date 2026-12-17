@@ -15,3 +15,6 @@ Inherits [AGENTS.md](../../../AGENTS.md). Use only when a trial slice is request
 4. For a geometry issue, revise the generator in a new job and compare results
    with the same presets. Preserve the original verdict. Confirm the final
    project in Studio. No device access, upload, AMS assignment or print start.
+
+## Related workflow
+For system names or estimates see [preset resolution](../bambu-profile-resolver/SKILL.md). The generator also accepts --studio-config for an opt-in final trial.

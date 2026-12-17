@@ -1,0 +1,7 @@
+{
+  "profiles_root": "/Applications/BambuStudio.app/Contents/Resources/profiles",
+  "machine": "Bambu Lab A1 0.4 nozzle",
+  "process": "0.20mm Standard @BBL A1",
+  "filament": "Generic PETG @BBL A1",
+  "bed": "Textured PEI Plate"
+}

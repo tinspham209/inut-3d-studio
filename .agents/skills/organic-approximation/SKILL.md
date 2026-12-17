@@ -28,3 +28,6 @@ Use when `specification.json` classifies the job as `organic` (mascots, figurine
 - Output mesh is watertight, manifold, single-component (unless intentionally multi-part), positive-volume, and rests flat on `Z = 0.0`.
 - `specification.json` and `report.md` explicitly distinguish observed features from inferred geometry.
 - Any organic overhangs exceeding `45 deg` are honestly reported for slicer support review.
+
+## Related workflow
+Use [headless tools](../blender-headless-tools/SKILL.md) for a coarse voxel pass on joined masses before cutting dimension-critical features.

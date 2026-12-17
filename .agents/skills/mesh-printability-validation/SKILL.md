@@ -41,3 +41,6 @@ Use on every generated model, every re-iteration after script repair, and in `--
 - `<job_dir>/validation.json` contains all deterministic, approximate, and not_performed checks with measured values and thresholds.
 - Any invalid mesh (open shell, inverted normals, unapplied transforms, self-intersection, build-volume overflow, or export scale mismatch) causes overall status `FAIL` and nonzero exit code.
 - Any warning in approximate checks or draft mode prevents silent `PASS` and surfaces `NEEDS_REVIEW` with actionable slicer guidance.
+
+## Related workflow
+Review [orientation candidates](../print-orientation/SKILL.md) before suggesting support changes.

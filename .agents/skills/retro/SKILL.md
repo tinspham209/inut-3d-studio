@@ -60,3 +60,6 @@ Trigger **automatically after every model generation, iteration, or validation j
 - Every action references a real file path in the current repository and concrete edit intent.
 - No manufacturing threshold in `profiles/*.json` was silently weakened.
 - If the user approves any action from the retro, apply the edit and run `./tests/run_benchmarks.sh` to verify zero regressions.
+
+## Related workflow
+For a proposed change use [skill regression](../skill-regression/SKILL.md) to compare frozen jobs before adoption.
