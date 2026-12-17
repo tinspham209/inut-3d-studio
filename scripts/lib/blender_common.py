@@ -289,3 +289,30 @@ def save_blend(blend_path: Path) -> None:
     """Save the current Blender scene cleanly to blend_path."""
     blend_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+
+
+def add_corner_brace(obj, *, foot_xy, top_z, width, reach_xy, rise, embed=0.4):
+    """Union an inward flaring support between a square post and a slab.
+
+    The foot is centered inside the post. Signed XY reaches specify which
+    edges grow towards the span. A rise >= each reach limits slopes to 45°.
+    """
+    dx, dy = reach_xy
+    x, y = foot_xy
+    if not (0 < max(abs(dx), abs(dy)) <= rise and 0 < embed < rise and width > 0):
+        raise ValueError("Expected positive dimensions and a slope of at most 45 degrees")
+    bm = bmesh.new()
+    half = width / 2
+    rings = []
+    for z, u, v in [(top_z + embed - rise, 0, 0), (top_z + embed, dx, dy)]:
+        left, right = x - half + min(u, 0), x + half + max(u, 0)
+        front, back = y - half + min(v, 0), y + half + max(v, 0)
+        ring = [bm.verts.new((a, b, z)) for a, b in
+                [(left, front), (right, front), (right, back), (left, back)]]
+        rings.append(ring)
+        bm.faces.new(ring)
+    lo, hi = rings
+    for i in range(4):
+        bm.faces.new((lo[i-1], lo[i], hi[i], hi[i-1]))
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    return boolean_op(obj, create_mesh_object("_Brace", bm), operation="UNION", solver="EXACT")

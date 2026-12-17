@@ -135,6 +135,13 @@ def _run_case(
                 else:
                     failures.append(f"Expected check `{cid}` to FAIL, got {by_id.get(cid)!r}")
 
+        if case_id == "bench_08":
+            colored = next((c for c in validation["checks"] if c["id"] == "face_color_roundtrip"), {})
+            if colored.get("status") != "PASS" or not all((job_dir / name).is_file() for name in
+                    ("model-color.3mf", "model-bambu-a1.3mf")):
+                failures.append("Missing RGB/A1 round-trip verification")
+            else:
+                assertions.append("Both color archives verified against source faces")
         if expect_overhang_warn:
             by_id = {c["id"]: c for c in validation["checks"]}
             ov = by_id.get("overhang_risk_and_orientation", {})
@@ -208,7 +215,9 @@ def main() -> int:
         timeout=60,
     )
     unit_passed = unit_proc.returncode == 0
-    print(f"[UNIT] test_threemf_stdlib passed={unit_passed}")
+    print(f"[UNIT] unittest discover passed={unit_passed}")
+    if not unit_passed:
+        print(unit_proc.stderr, file=sys.stderr)
 
     results: List[Dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="inut_bench_specs_") as tmpdir:
@@ -401,9 +410,18 @@ def main() -> int:
                 for f in res["failures"]:
                     print(f"       FAIL: {f}")
 
+        # Keep the warning fixture and independently check the supported variant.
+        braced = tmp / "chair_braced.json"
+        save_json(braced, {"job_name": "chair_braced", "workflow_type": "hard_surface",
+                            "requested_dimensions_mm": {"width": 32, "depth": 32, "height": 56},
+                            "corner_braces": True, "draft_mode": False})
+        chair = _run_case("chair_braced", "Chair with corner braces", [
+            str(GENERATE_SH), "--script", str(FIXTURES_DIR / "bench_03_miniature_chair.py"),
+            "--spec", str(braced), "--name", "chair_braced", "--output-dir", str(out_root)
+        ], expect_exit_codes=[0], expect_det_failures=0, expect_dims_mm=[32, 32, 56])
         # Also test --validate-only and --plan-only CLI modes cleanly!
         cube_job = results[0].get("job_dir")
-        cli_extras: List[Dict[str, Any]] = []
+        cli_extras: List[Dict[str, Any]] = [dict(chair, name="chair_braced", note="Same size with reduced overhangs.")]
         if cube_job:
             r_val = subprocess.run(
                 [str(GENERATE_SH), "--validate-only", str(Path(cube_job) / "model.blend"), "--name", "cli_validate_only", "--output-dir", str(out_root)],
@@ -475,7 +493,7 @@ def main() -> int:
         )
 
     md.extend(["", "## CLI Mode & Unit Test Checks", ""])
-    md.append(f"- `test_threemf_stdlib.py` (3MF ZIP/XML writer/verifier & CLI arg validation): **{'PASS' if unit_passed else 'FAIL'}**")
+    md.append(f"- `test_*.py` (3MF, palette, agent adapters and CLI): **{'PASS' if unit_passed else 'FAIL'}**")
     for c in cli_extras:
         md.append(f"- `{c['name']}`: **{'PASS' if c['passed'] else 'FAIL'}** (exit `{c['exit_code']}`) — {c['note']}")
 

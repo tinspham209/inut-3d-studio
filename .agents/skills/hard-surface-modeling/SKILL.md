@@ -16,6 +16,8 @@ Use when `specification.json` classifies the job as `hard_surface` (miniature fu
 - All contacting structural members in a single-piece print must overlap cleanly prior to union (e.g., `0.2 mm` embed) so no zero-thickness kissing edges or disconnected islands remain.
 
 ## Execution Workflow
+For a wide seat or rail, compare print orientation and use `add_corner_brace` from `scripts/lib/blender_common.py` where the shape permits. Embed the foot in the post and the top in the slab. Set rise at least as large as each horizontal reach for a slope of 45° or less. Compare both overhang ratios, dimensions and contact area after the union. Flag any residual horizontal spans for slicer review.
+
 1. Read `<job_dir>/specification.json` and extract overall bounding dimensions plus sub-component proportions.
 2. Define all structural dimensions as named millimeter constants at the top of `<job_dir>/generate.py`.
 3. Construct major sub-assemblies cleanly (e.g., legs, frame rails, seat/body, backrest/housing) using `bmesh` or primitive builders with applied transforms.

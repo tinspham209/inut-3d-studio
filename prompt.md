@@ -7,6 +7,12 @@ Copy-paste các prompt dưới đây trực tiếp vào bất kỳ AI coding age
 > 2. Chọn prompt phù hợp bên dưới và thay đổi đường dẫn ảnh + kích thước (mm).
 > 3. Sau khi có `model.stl` / `model.3mf`, luôn mở lại bằng **Bambu Studio** để kiểm tra toolpath, support, seam và in thử mẫu vật lý nếu cần lắp ghép.
 
+### Chốt màu ngay khi nhận ảnh
+
+Nếu ảnh còn hơn 4 màu chính sau khi gộp sắc độ gần nhau, hãy hỏi trước khi dựng. Ví dụ với Cầu Rồng, “Để giảm số lần đổi nhựa, mình đề xuất giữ xanh dương #0044CC, vàng #FFDD00, trắng #FFFFFF và đen #111111. Cam nhập vào vàng, xám nhập vào đen. Nền cờ đỏ có thể mất tương phản với sao vàng. Bạn muốn giữ 4 màu này, giữ toàn bộ màu gốc hay chọn 4 màu khác?”
+
+Chờ câu trả lời. Ghi lựa chọn vào `print_palette`. CLI nhận `--palette four`, `--palette original` hoặc bốn mã HEX phân cách bằng dấu phẩy. Khi có nhiều màu, mở `model-bambu-a1.3mf` dưới dạng dự án hoặc nhập `model-color.3mf` để ghép màu thủ công. Kiểm tra lại vật liệu và preset.
+
 ---
 
 ## 1. Trọn gói từ ảnh tham khảo (Dùng nhiều nhất — Auto Workflow)
@@ -27,6 +33,7 @@ Quy trình bắt buộc:
 3. Chạy `./scripts/generate.sh --script <job_dir>/generate.py --spec <job_dir>/specification.json --no-visual-review` để Blender tạo model.blend, model.stl, model.3mf, validation.json và 6 ảnh preview.
 4. Tự mở 6 ảnh trong `<job_dir>/previews/` so với ảnh gốc `input/ref.png`. Nếu sai tỷ lệ, thiếu chi tiết hoặc lỗi mesh thì sửa `generate.py` (không sửa tay STL/3MF) và chạy lại (tối đa 3 vòng).
 5. Báo cáo kết quả trung thực (PASS / NEEDS_REVIEW / FAIL), kích thước thực đo (mm), các kiểm tra deterministic vs approximate và lưu ý khi đưa vào Bambu Studio.
+6. Tự động chạy skill `retro` (`.agents/skills/retro/SKILL.md`), cập nhật `<job_dir>/retro.md` và trả về đủ 3 mục: **Làm tốt**, **Chưa tốt / Vướng**, **Action: Sửa gì ở đâu trong source hiện tại**.
 ```
 
 ---
@@ -167,4 +174,17 @@ Bước 2 — Dán prompt ngắn này vào bất kỳ AI coding agent nào:
 ```text
 Đọc và thực hiện theo `output/<job_id>/prompts/01_spec.md` và `output/<job_id>/prompts/02_generate_iter1.md`.
 Sau khi viết xong `specification.json` và `generate.py`, chạy `./scripts/generate.sh --validate-only output/<job_id>`, mở 6 ảnh preview kiểm tra so với ảnh gốc và sửa `generate.py` tối đa 3 vòng nếu cần.
+Cuối cùng chạy skill `retro` (`.agents/skills/retro/SKILL.md`) để xuất 3 mục: Làm tốt, Chưa tốt / Vướng, Action: Sửa gì ở đâu trong source hiện tại.
+```
+
+---
+
+## 10. Chạy riêng skill `retro` cho một job vừa làm xong
+
+```text
+Dùng skill `retro` (`.agents/skills/retro/SKILL.md`) để review lại job `output/<tên_job_folder>/`.
+Cập nhật `<job_dir>/retro.md` và trả về rõ ràng 3 mục:
+1. Làm tốt
+2. Chưa tốt / Vướng (kèm root cause)
+3. Action: Sửa gì ở đâu trong source hiện tại (ghi rõ đường dẫn file, sửa gì, phân loại `safe-fix` hay `proposal-needs-regression`).
 ```

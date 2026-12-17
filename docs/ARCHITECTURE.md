@@ -26,7 +26,7 @@ All generated scenes and Blender scripts use one canonical coordinate convention
 | XY Placement | Centered around `(X=0, Y=0)` with `min_z = 0.0` |
 | Object Transforms | Applied (`rotation = (0,0,0)`, `scale = (1,1,1)`) |
 | STL Export | `bpy.ops.wm.stl_export(..., global_scale=mm_factor, use_scene_unit=False, apply_modifiers=True)` |
-| 3MF Export | Geometry-only standard 3MF (`unit="millimeter"`), world coordinates scaled by `mm_factor` |
+| 3MF Export | Millimeter geometry plus standard RGB and A1 face paint for multicolor models. Verify color indices and material array lengths before delivery |
 
 Where `mm_factor = scene.unit_settings.scale_length * 1000.0` when `unit_settings.system == 'METRIC'` (which equals `1.0` for millimeter scenes and `1000.0` for standard Blender 1-meter scenes, preventing 1000x export unit bugs).
 
@@ -73,3 +73,10 @@ flowchart TD
 | `NEEDS_REVIEW` | `2` | Geometry built and exported without deterministic errors, OR draft mode due to missing dimensions, OR approximate manufacturing warnings exist, OR live visual review was unavailable/low-confidence. |
 | `FAIL` | `1` | Blender execution failed, or one or more deterministic mesh/dimension/export checks failed. |
 | Usage Error | `64` | Invalid CLI flags, missing/unsupported input files, or malformed numeric arguments. |
+
+
+### Print palette and status
+
+`scripts/lib/palette.py` estimates the palette before agent handoff. A pending choice stops before modeling. The generator receives the selected colors through the spec. Blender applies them to viewport materials before saving and rendering. The exporter reads material indices after triangulation. `scripts/lib/threemf.py` handles standard RGB and `scripts/lib/bambu_color.py` writes the A1 assembly. A single printer placement translates the centered mesh onto the plate.
+
+`mesh_status` describes the measured geometry, `overall_status` includes draft and export policy and `job_status` includes the visual review. A skipped self-intersection check blocks PASS. Relief jobs report side samples separately with the shortest XYZ locations.

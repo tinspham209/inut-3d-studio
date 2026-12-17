@@ -1,4 +1,4 @@
-"""Minimal standards-compliant geometry-only 3MF exporter & verifier (Python stdlib only).
+"""Minimal standards-compliant geometry and optional RGB 3MF exporter & verifier (Python stdlib only).
 
 Implements the 3MF Core Specification (http://schemas.microsoft.com/3dmanufacturing/core/2015/02)
 in millimeter units using only zipfile and xml.etree.ElementTree.
@@ -11,6 +11,7 @@ Scope boundary:
 from __future__ import annotations
 
 import math
+import re
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 
 NS_3MF_CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+NS_MATERIAL = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02"
 NS_CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 NS_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
 REL_TYPE_3DMODEL = "http://schemas.microsoft.com/3dmanufacturing/2010/06/3dmodel"
@@ -45,14 +47,23 @@ def _fmt_coord(value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
+def validate_colors(obj, palette):
+    indices = obj.get("color_indices", [])
+    if not indices or len(indices) != len(obj["triangles"]):
+        raise ValueError("Expected one color index per triangle")
+    if any(type(i) is not int or not 0 <= i < len(palette) for i in indices):
+        raise ValueError("Out-of-range face color")
+
+
 def write_3mf(
     output_path: Path,
     objects: Sequence[Dict[str, Any]],
     *,
+    palette: Sequence[str] = (),
     title: str = "INUT 3D Studio Model",
     description: str = "Geometry-only 3MF in millimeters. Does not include Bambu Studio slicing settings or AMS configuration.",
 ) -> Dict[str, Any]:
-    """Write a geometry-only millimeter 3MF file from evaluated triangulated mesh data.
+    """Write a millimeter 3MF file from evaluated triangulated mesh data.
 
     Each item in `objects` must be a dict with:
       - `name`: str
@@ -71,9 +82,16 @@ def write_3mf(
         },
     )
 
+    group_id = str(len(objects) + 1)
+    if palette:
+        if not all(re.fullmatch("#[0-9A-Fa-f]{6}", c) for c in palette):
+            raise ValueError("Expected #RRGGBB palette entries")
+        ET.register_namespace("m", NS_MATERIAL)
+        model_el.set("requiredextensions", "m")
+        description = "RGB face colors in millimeters. No slicer presets or AMS mapping."
     meta_items = [
         ("Title", title),
-        ("Application", "INUT 3D Studio (stdlib geometry-only 3MF)"),
+        ("Application", "INUT 3D Studio"),
         ("Description", description),
     ]
     for m_name, m_val in meta_items:
@@ -83,6 +101,10 @@ def write_3mf(
     resources_el = ET.SubElement(model_el, f"{{{NS_3MF_CORE}}}resources")
     build_el = ET.SubElement(model_el, f"{{{NS_3MF_CORE}}}build")
 
+    if palette:
+        group = ET.SubElement(resources_el, f"{{{NS_MATERIAL}}}colorgroup", id=group_id)
+        for color in palette:
+            ET.SubElement(group, f"{{{NS_MATERIAL}}}color", color=color)
     total_verts = 0
     total_tris = 0
     exported_objects: List[Dict[str, Any]] = []
@@ -99,6 +121,9 @@ def write_3mf(
             f"{{{NS_3MF_CORE}}}object",
             {"id": str(idx), "name": name, "type": "model"},
         )
+        if palette:
+            validate_colors(obj, palette)
+            obj_el.attrib.update(pid=group_id, pindex=str(obj["color_indices"][0]))
         mesh_el = ET.SubElement(obj_el, f"{{{NS_3MF_CORE}}}mesh")
         verts_el = ET.SubElement(mesh_el, f"{{{NS_3MF_CORE}}}vertices")
 
@@ -111,17 +136,21 @@ def write_3mf(
 
         tris_el = ET.SubElement(mesh_el, f"{{{NS_3MF_CORE}}}triangles")
         n_verts = len(verts)
-        for v1, v2, v3 in tris:
+        for face, (v1, v2, v3) in enumerate(tris):
             i1, i2, i3 = int(v1), int(v2), int(v3)
             if not (0 <= i1 < n_verts and 0 <= i2 < n_verts and 0 <= i3 < n_verts):
                 raise ValueError(f"Triangle index out of bounds in object '{name}': {(i1, i2, i3)} / {n_verts}")
             if i1 == i2 or i2 == i3 or i1 == i3:
                 raise ValueError(f"Degenerate triangle index tuple in object '{name}': {(i1, i2, i3)}")
-            ET.SubElement(
+            tri = ET.SubElement(
                 tris_el,
                 f"{{{NS_3MF_CORE}}}triangle",
                 {"v1": str(i1), "v2": str(i2), "v3": str(i3)},
             )
+
+            if palette:
+                slot = str(obj["color_indices"][face])
+                tri.attrib.update(pid=group_id, p1=slot, p2=slot, p3=slot)
 
         ET.SubElement(build_el, f"{{{NS_3MF_CORE}}}item", {"objectid": str(idx)})
         total_verts += len(verts)
@@ -144,12 +173,12 @@ def write_3mf(
         "total_triangles": total_tris,
         "objects": exported_objects,
         "size_bytes": output_path.stat().st_size,
-        "geometry_only": True,
+        "geometry_only": not palette,
         "bambu_slicer_or_ams_metadata": False,
     }
 
 
-def verify_3mf(path: Path) -> Dict[str, Any]:
+def verify_3mf(path: Path, *, palette=(), objects=()) -> Dict[str, Any]:
     """Re-open and validate a 3MF ZIP/XML archive using Python stdlib only."""
     result: Dict[str, Any] = {
         "valid": False,
@@ -210,6 +239,15 @@ def verify_3mf(path: Path) -> Dict[str, Any]:
         result["errors"].append("3D/3dmodel.model missing <resources> or <build> element.")
         return result
 
+    group = resources_el.find(f"{{{NS_MATERIAL}}}colorgroup")
+    colors = [] if group is None else [e.get("color", "") for e in group.findall(f"{{{NS_MATERIAL}}}color")]
+    gid = group.get("id") if group is not None else None
+    if group is not None and (not gid or not colors or not all(re.fullmatch("#[0-9A-Fa-f]{6}", c) for c in colors)):
+        result["errors"].append("Invalid RGB color group")
+    if palette and list(palette) != colors:
+        result["errors"].append("Palette changed on round-trip")
+    result["palette"] = colors
+    result["colored_triangles"] = 0
     obj_ids = set()
     g_min = [math.inf, math.inf, math.inf]
     g_max = [-math.inf, -math.inf, -math.inf]
@@ -254,13 +292,34 @@ def verify_3mf(path: Path) -> Dict[str, Any]:
 
         n_verts = len(verts)
         tri_count = 0
+        indices = []
+        faces = []
         for t_el in tris_el.findall("m:triangle", ns):
             v1 = int(t_el.attrib["v1"])
             v2 = int(t_el.attrib["v2"])
             v3 = int(t_el.attrib["v3"])
             if not (0 <= v1 < n_verts and 0 <= v2 < n_verts and 0 <= v3 < n_verts):
                 result["errors"].append(f"Out-of-range triangle index in object id={oid}: {(v1, v2, v3)}")
+            if objects:
+                faces.append((v1,v2,v3))
+            if colors or "pid" in t_el.attrib:
+                refs = [t_el.get(k) for k in ("p1", "p2", "p3")]
+                if (t_el.get("pid") != gid or not gid or len(set(refs)) != 1 or
+                        not re.fullmatch("[0-9]+", refs[0] or "") or int(refs[0]) >= len(colors)):
+                    result["errors"].append(f"Invalid face color in object {oid}, triangle {tri_count}")
+                else:
+                    indices.append(int(refs[0]))
+                    result["colored_triangles"] += 1
             tri_count += 1
+
+        if objects:
+            k = len(result["objects"])
+            if k < len(objects) and verts != [tuple(float(_fmt_coord(v)) for v in point)
+                                              for point in objects[k]["vertices"]]:
+                result["errors"].append(f"Coordinate mismatch in object {oid}")
+            if (k >= len(objects) or indices != list(objects[k]["color_indices"])
+                    or faces != list(map(tuple, objects[k]["triangles"]))):
+                result["errors"].append(f"Face order or paint mismatch in object {oid}")
 
         o_dims = [round(o_max[i] - o_min[i], 4) for i in range(3)] if verts else [0.0, 0.0, 0.0]
         result["objects"].append(
@@ -284,6 +343,8 @@ def verify_3mf(path: Path) -> Dict[str, Any]:
         if ref_id not in obj_ids:
             result["errors"].append(f"<build><item objectid='{ref_id}'> references missing object.")
 
+    if objects and len(objects) != result["object_count"]:
+        result["errors"].append("Missing colored object")
     if result["object_count"] == 0 or result["build_item_count"] == 0:
         result["errors"].append("3MF contains zero objects or zero build items.")
 

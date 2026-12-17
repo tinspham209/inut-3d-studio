@@ -5,7 +5,7 @@ Agent-agnostic, local, reproducible image-to-printable-3D-model pipeline enginee
 > **Scope & Honesty Boundaries**
 > - Works with **any local AI coding agent** (`codex`, `claude`, `opencode`, `agy`, `gemini`, `--agent custom`, or interactive IDE agents via `--agent none`) plus Blender LTS, Blender bundled Python, and Python standard library only.
 > - Does **not** claim neural image-to-3D reconstruction.
-> - Exported `.3mf` files are **geometry-only** (millimeter standard 3MF Core) and do **not** embed Bambu Studio slicing settings or AMS configuration.
+> - Use `model-bambu-a1.3mf` for A1 color review or `model-color.3mf` for standard RGB. Confirm presets in Bambu Studio. No automatic AMS assignment or G-code.
 > - Outputs are **never production-approved** without slicer review (Bambu Studio) and a physical test print where functionally critical.
 
 ## Supported AI Coding Agents
@@ -35,6 +35,18 @@ Agent-agnostic, local, reproducible image-to-printable-3D-model pipeline enginee
 Verifies Apple Silicon architecture, Blender headless discovery, Python API compatibility, nonzero exit codes on exceptions, STL unit fidelity, Workbench rendering, and all locally installed AI coding agents. Results are saved to [docs/DOCTOR_REPORT.md](docs/DOCTOR_REPORT.md) and `docs/doctor_report.json`.
 
 ### 2. Generate a Printable 3D Model
+
+Before modeling, the CLI estimates dominant colors from visible raster samples or static SVG paints. When it finds more than four, it recommends four by area and contrast, lists proposed merges and waits for your choice. Review flags, lettering and outlines carefully. A photograph, gradients or CSS may need manual correction. An unattended run stops with exit 2 and writes `prompts/00_palette.md`. Repeat the command with the chosen option. Each run gets a new folder.
+
+| Choice | Option |
+| --- | --- |
+| Accept the proposed four | `--palette four` |
+| Keep the source material colors | `--palette original` |
+| Provide your own four | `--palette '#0044CC,#FFDD00,#FFFFFF,#111111'` |
+
+The estimate uses Blender for PNG and JPEG. SVG paint extraction uses the Python standard library. A color choice applies to future previews and exports from that job. Existing jobs remain untouched. Supply all relevant dimensions to avoid a draft.
+
+
 ```bash
 # Auto-detect available local AI coding agent
 ./scripts/generate.sh input/reference.png --name sample --width 50 --type auto
@@ -76,7 +88,8 @@ Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdli
 - [AGENTS.md](AGENTS.md) — Universal shared engineering rules (single source of truth).
 - [CLAUDE.md](CLAUDE.md), [GEMINI.md](GEMINI.md), [.github/copilot-instructions.md](.github/copilot-instructions.md), [.cursor/rules/inut-3d-studio.mdc](.cursor/rules/inut-3d-studio.mdc) — Thin cross-agent bridges pointing to `AGENTS.md` and `.agents/skills/`.
 - [.codex/config.toml](.codex/config.toml) — Optional project-local Codex sandbox config (`workspace-write`).
-- `.agents/skills/` — Seven portable Agent Skills (`image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`).
+- `.agents/skills/` — Eight portable Agent Skills (`image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`, `retro`).
+- [prompt.md](prompt.md) — Copy-paste reusable prompt playbook for interactive AI coding agent sessions.
 - `profiles/bambu_a1_petg.json` — Configurable Bambu Lab A1 PETG (0.4 mm nozzle) limits.
 - `scripts/` — `doctor.sh`, `generate.sh`, `orchestrate.py`, `run_pipeline_blender.py`, and `scripts/lib/` (`agent_adapters.py`, `common.py`, `blender_common.py`, `validate_mesh.py`, `render_views.py`, `export_artifacts.py`, `threemf.py`).
 - `tests/` — Stdlib 3MF tests, multi-agent adapter tests, and 8-case manufacturing benchmark suite.
@@ -85,7 +98,8 @@ Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdli
 ## Output Structure (Immutable Per Job)
 
 Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<hex>/` and never overwrites previous jobs:
-- `model.blend`, `model.stl`, `model.3mf`
+- `model.blend`, `model.stl`, `model.3mf` (geometry)
+- For two or more material colors, `model-color.3mf` (RGB per triangle) and `model-bambu-a1.3mf` (A1 0.4 mm, Generic PETG references and face paint for review). Open the latter as a project. A standard RGB import can show a configuration notice before the color mapping dialog.
 - `generate.py`, `specification.json`, `validation.json`
 - `report.md`, `retro.md`
 - `prompts/` (stage prompt packs usable by any CLI or IDE agent)

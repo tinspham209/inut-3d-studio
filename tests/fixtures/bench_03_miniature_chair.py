@@ -5,6 +5,7 @@ import bpy
 from mathutils import Matrix
 
 from lib.blender_common import (
+    add_corner_brace,
     assign_color_material,
     boolean_op,
     center_and_ground,
@@ -61,6 +62,19 @@ stretcher_y = DEPTH_MM - LEG_MM + OVERLAP * 2.0
 for sx_sign in (-1.0, 1.0):
     st = _box("SideStretcher", LEG_MM * 0.75, stretcher_y, 3.5, sx_sign * half_x, 0.0, 8.0)
     boolean_op(chair, st, operation="UNION", solver="EXACT", remove_cutter=True)
+
+# Preserve the unbraced case as an overhang-warning control.
+if globals().get("INUT_SPEC", {}).get("corner_braces"):
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            post = (sx * half_x, sy * half_y)
+            add_corner_brace(chair, foot_xy=post, top_z=SEAT_Z_MM, width=3.8,
+                             reach_xy=(-sx*11.6, -sy*11.6), rise=12.0)
+            add_corner_brace(chair, foot_xy=post, top_z=6.25, width=2.8,
+                             reach_xy=(0, -sy*5), rise=5.5)
+        for z in (35, 50):
+            add_corner_brace(chair, foot_xy=(sx * half_x, half_y), top_z=z,
+                             width=3.2, reach_xy=(-sx*8, 0), rise=8.5)
 
 chair.name = "HardSurface_Miniature_Chair"
 clean_mesh(chair)

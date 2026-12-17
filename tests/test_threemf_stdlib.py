@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+import zipfile
 import sys
 import tempfile
 import unittest
@@ -12,6 +14,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
+from lib import bambu_color
 from lib.threemf import verify_3mf, write_3mf  # noqa: E402
 
 
@@ -62,6 +65,36 @@ class TestThreeMFStdlib(unittest.TestCase):
             self.assertEqual(ver["build_item_count"], 2)
             self.assertEqual(ver["total_triangles"], 24)
             self.assertEqual(ver["dimensions_mm"], [35.0, 20.0, 20.0])
+
+    def test_color_roundtrip_and_rejection(self):
+        verts, tris = _unit_cube()
+        colors = [f"#{k:06X}" for k in range(9)]
+        slots = [i % 9 for i in range(len(tris))]
+        obj = dict(name="Cube", vertices=verts, triangles=tris, color_indices=slots)
+        with tempfile.TemporaryDirectory() as tmp:
+            rgb = Path(tmp) / "rgb.3mf"
+            a1 = Path(tmp) / "a1.3mf"
+            write_3mf(rgb, [obj], palette=colors)
+            check = verify_3mf(rgb, palette=colors, objects=[obj])
+            self.assertTrue(check["valid"], check["errors"])
+            self.assertEqual(check["colored_triangles"], len(tris))
+            bambu_color.write_project(a1, [obj], colors, "Color test")
+            self.assertEqual(bambu_color.verify_project(a1, [obj], colors)["colored_triangles"], len(tris))
+            with zipfile.ZipFile(a1) as z:
+                settings = json.loads(z.read(bambu_color.SETTINGS))
+            self.assertEqual(settings["nozzle_diameter"], ["0.4"])
+            self.assertEqual([bambu_color.paint(i) for i in range(9)],
+                             ["4", "8", "0C", "1C", "2C", "3C", "4C", "5C", "6C"])
+            settings["filament_is_support"].pop()
+            with self.assertRaisesRegex(ValueError, "filament_is_support"):
+                bambu_color.check_settings(settings)
+            slots.reverse()
+            self.assertFalse(verify_3mf(rgb, palette=colors, objects=[obj])["valid"])
+            with self.assertRaisesRegex(ValueError, "paint"):
+                bambu_color.verify_project(a1, [obj], colors)
+            slots.pop()
+            with self.assertRaises(ValueError):
+                write_3mf(rgb, [obj], palette=colors)
 
     def test_rejects_out_of_bounds_triangle_index(self) -> None:
         with tempfile.TemporaryDirectory(prefix="inut_3mf_bad_") as tmp:

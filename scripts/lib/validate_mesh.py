@@ -199,6 +199,27 @@ def _estimate_wall_thickness_raycast(
     }
 
 
+def _relief_side_samples(bm, bvh, warn_mm, min_face_area):
+    """Probe vertical triangle centroids separately so broad top faces cannot mask fine strokes."""
+    distances = []
+    attempted = 0
+    for face in bm.faces:
+        if abs(face.normal.z) > 1e-5 or face.calc_area() < min_face_area:
+            continue
+        attempted += 1
+        center = face.calc_center_median()
+        direction = -face.normal
+        hit, _, index, distance = bvh.ray_cast(center + .001 * direction, direction)
+        if hit is not None and index != face.index and distance > .0001:
+            distances.append((distance + .001, tuple(round(x, 4) for x in center)))
+    distances.sort()
+    short = [(d, point) for d, point in distances if d < warn_mm]
+    return {"samples_attempted": attempted, "samples_hit": len(distances),
+            "minimum_mm": round(distances[0][0], 4) if distances else None,
+            "below_warn": len(short),
+            "shortest": [{"width_mm": round(d, 4), "xyz_mm": xyz} for d, xyz in short[:10]]}
+
+
 def _estimate_overhangs_and_bed_contact(
     bm: bmesh.types.BMesh,
     global_min_z: float,
@@ -333,6 +354,7 @@ def validate_scene(
         self_int_notes: List[str] = []
         disconnected_issues = []
 
+        relief_samples = {}
         min_wall_p05: Optional[float] = None
         min_wall_abs: Optional[float] = None
         min_bbox_extent: Optional[float] = None
@@ -416,6 +438,9 @@ def validate_scene(
 
             # Approximate wall thickness
             wt = _estimate_wall_thickness_raycast(bm, bvh, int(limits["wall_thickness_ray_samples_per_object"]))
+            if (specification or {}).get("workflow_type") == "relief_25d":
+                relief_samples[obj.name] = _relief_side_samples(
+                    bm, bvh, float(thresh["min_feature_size_warn_mm"]), float(tol["degenerate_face_area_mm2"]))
             if wt["p05_mm"] is not None:
                 min_wall_p05 = wt["p05_mm"] if min_wall_p05 is None else min(min_wall_p05, wt["p05_mm"])
             if wt["min_mm"] is not None:
@@ -604,7 +629,8 @@ def validate_scene(
         )
 
         # ---- Check 8: Self-intersection (deterministic when within triangle budget) ----
-        if self_int_category == "deterministic":
+        if self_intersections_total or self_int_category == "deterministic":
+            self_int_category = "deterministic"
             si_status = "PASS" if self_intersections_total == 0 else "FAIL"
             si_guar = True
         else:
@@ -770,6 +796,17 @@ def validate_scene(
             }
         )
 
+        if relief_samples:
+            short = sum(o["below_warn"] for o in relief_samples.values())
+            missing = any(not o["samples_hit"] for o in relief_samples.values())
+            checks.append({
+                "id": "relief_vertical_features", "category": "approximate", "guarantee": False,
+                "status": "WARN" if short else ("NEEDS_REVIEW" if missing else "APPROXIMATE_OK"),
+                "threshold": {"warn_mm": thresh["min_feature_size_warn_mm"]},
+                "measured": relief_samples,
+                "details": f"{short} short side samples. Check raised tips and lettering in the slicer."
+            })
+
         # ---- Check 13: Overhang risk and print orientation (APPROXIMATE — NEVER guaranteed PASS) ----
         low_bed_contact = total_bed_contact_area < float(thresh["min_bed_contact_area_mm2"])
         high_overhang = max_overhang_high_ratio > float(thresh["overhang_high_risk_area_ratio"])
@@ -858,7 +895,7 @@ def validate_scene(
 
         if det_fails > 0:
             overall = "FAIL"
-        elif det_review > 0 or approx_warns > 0:
+        elif det_review > 0 or approx_warns > 0 or self_int_category != "deterministic":
             overall = "NEEDS_REVIEW"
         else:
             overall = "PASS"

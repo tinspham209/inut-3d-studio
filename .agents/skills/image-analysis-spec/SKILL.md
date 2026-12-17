@@ -17,6 +17,8 @@ Use at the start of every modeling job (and in `--plan-only` mode) whenever one 
 - Never claim neural image-to-3D reconstruction.
 
 ## Execution Workflow
+Start with `print_palette` and the shared color decision in AGENTS.md. Confirm the proposed merges against the image, especially lettering, outlines, flags and logos. Record the user's actual choice. Leave the choice pending when no answer was given.
+
 1. Inspect all attached reference images and SVG metadata (`width_px`, `height_px`, `aspect_ratio`, `svg_viewbox`, `svg_width`, `svg_height`).
 2. Classify the job into exactly one modeling workflow (`relief_25d`, `hard_surface`, `organic`, or `parametric`) and document `classification_reason`:
    - `relief_25d`: flat emblems, logos, keychains, badges, layered plaques, or SVG contours.

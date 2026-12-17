@@ -19,7 +19,35 @@ import bmesh
 import bpy
 
 from lib.blender_common import get_mm_scale_factor, get_printable_mesh_objects
+from lib import bambu_color, palette
 from lib.threemf import verify_3mf, write_3mf
+
+
+def _display_rgb(material):
+    if not material:
+        return "#FFFFFF"
+    return "#%02X%02X%02X" % tuple(
+        round(min(1, max(0, value * 12.92 if value <= .0031308 else 1.055 * value**(1/2.4) - .055)) * 255)
+        for value in material.diffuse_color[:3]
+    )
+
+
+def apply_palette(scene, selected):
+    """Apply confirmed colors before saving the blend, rendering or exporting."""
+    if not selected:
+        return
+    for obj in get_printable_mesh_objects(scene):
+        if not obj.material_slots:
+            obj.data.materials.append(None)
+        for slot in obj.material_slots:
+            code = palette.nearest(_display_rgb(slot.material), selected)
+            if not slot.material:
+                slot.material = bpy.data.materials.new("Print base")
+            slot.material.diffuse_color = (*[linear(v / 255) for v in palette.rgb(code)], 1.0)
+
+
+def linear(value):
+    return value / 12.92 if value <= .04045 else ((value + .055) / 1.055)**2.4
 
 
 def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -34,6 +62,7 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
     g_min = [math.inf, math.inf, math.inf]
     g_max = [-math.inf, -math.inf, -math.inf]
     total_tris = 0
+    color_ids = {}
 
     for obj in objs:
         eval_obj = obj.evaluated_get(depsgraph)
@@ -58,7 +87,12 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
                 g_max[1] = max(g_max[1], vy)
                 g_max[2] = max(g_max[2], vz)
             total_tris += len(tris)
-            extracted.append({"name": obj.name, "vertices": verts, "triangles": tris})
+            swatches = [_display_rgb(slot.material) for slot in eval_obj.material_slots]
+            slots = []
+            for face in bm.faces:
+                color = swatches[face.material_index] if face.material_index < len(swatches) else "#FFFFFF"
+                slots.append(color_ids.setdefault(color, len(color_ids)))
+            extracted.append({"name": obj.name, "vertices": verts, "triangles": tris, "color_indices": slots})
         finally:
             bm.free()
             eval_obj.to_mesh_clear()
@@ -66,6 +100,7 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
     source_summary = {
         "mm_scale_factor": mm_factor,
         "object_count": len(extracted),
+        "palette": list(color_ids),
         "total_triangles": total_tris,
         "dimensions_mm": [round(g_max[i] - g_min[i], 4) for i in range(3)],
         "bbox_min_mm": [round(v, 4) for v in g_min],
@@ -140,6 +175,18 @@ def export_stl_and_3mf(
 
     # Export standards-compliant geometry-only 3MF via Python stdlib
     threemf_info = write_3mf(threemf_path, extracted, title=title)
+    colors = source_summary["palette"]
+    if len(colors) > 1:
+        standard = threemf_path.with_name("model-color.3mf")
+        native = threemf_path.with_name("model-bambu-a1.3mf")
+        write_3mf(standard, extracted, palette=colors, title=title)
+        check = verify_3mf(standard, palette=colors, objects=extracted)
+        if not check["valid"]:
+            raise ValueError(f"Standard RGB round-trip failed: {check['errors']}")
+        bambu_color.write_project(native, extracted, colors, title)
+        source_summary["color_exports"] = {
+            "standard": check, "bambu_a1": bambu_color.verify_project(native, extracted, colors)
+        }
     return source_summary, {"stl_path": str(stl_path), "threemf": threemf_info}
 
 

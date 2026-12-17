@@ -24,7 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from lib.blender_common import save_blend  # noqa: E402
 from lib.common import load_json, load_profile, save_json  # noqa: E402
-from lib.export_artifacts import export_stl_and_3mf, verify_exports_roundtrip  # noqa: E402
+from lib.export_artifacts import apply_palette, export_stl_and_3mf, verify_exports_roundtrip  # noqa: E402
 from lib.render_views import render_multiview_previews  # noqa: E402
 from lib.validate_mesh import validate_scene  # noqa: E402
 
@@ -78,17 +78,17 @@ def main() -> int:
             },
             run_name="__main__",
         )
-        save_blend(blend_out)
     elif args.blend:
         blend_in = args.blend.resolve()
         if not blend_in.is_file():
             raise FileNotFoundError(f"Blend file not found: {blend_in}")
         bpy.ops.wm.open_mainfile(filepath=str(blend_in))
-        if blend_in != blend_out:
-            save_blend(blend_out)
     else:
         raise ValueError("Either --script or --blend must be provided.")
 
+    apply_palette(bpy.context.scene, ((spec or {}).get("print_palette") or {}).get("selected"))
+    if args.script or blend_in != blend_out:
+        save_blend(blend_out)
     rendered_views: Dict[str, str] = {}
     if not args.skip_render:
         rendered_views = render_multiview_previews(previews_dir, resolution=args.resolution)
@@ -100,10 +100,19 @@ def main() -> int:
     export_verification: Optional[Dict[str, Any]] = None
     if not args.skip_export and validation["summary"]["object_count"] > 0:
         title = (spec or {}).get("job_name") or job_dir.name
+        if (spec or {}).get("draft_mode"):
+            title = f"DRAFT {title}"
         source_summary, _export_info = export_stl_and_3mf(stl_out, tmf_out, title=title)
         tol_mm = float(profile["tolerances"]["export_roundtrip_tolerance_mm"])
         export_verification = verify_exports_roundtrip(stl_out, tmf_out, source_summary, tolerance_mm=tol_mm)
 
+        if "color_exports" in source_summary:
+            validation["checks"].append({
+                "id": "face_color_roundtrip", "category": "deterministic", "guarantee": True,
+                "status": "PASS", "measured": source_summary.pop("color_exports"),
+                "threshold": {"face_mismatches": 0},
+                "details": "Standard RGB and A1 paint match every source triangle. Slicing and AMS not tested.",
+            })
         exp_ok = bool(export_verification.get("all_passed"))
         validation["checks"].append(
             {
@@ -122,6 +131,10 @@ def main() -> int:
             validation["summary"]["deterministic_failures"] += 1
             validation["overall_status"] = "FAIL"
 
+    validation["mesh_status"] = validation["overall_status"]
+    validation["draft_mode"] = bool((spec or {}).get("draft_mode"))
+    if validation["overall_status"] == "PASS" and (validation["draft_mode"] or args.skip_export):
+        validation["overall_status"] = "NEEDS_REVIEW"
     validation["rendered_previews"] = rendered_views
     save_json(validation_out, validation)
 

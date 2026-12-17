@@ -29,10 +29,10 @@ Use on every generated model, every re-iteration after script repair, and in `--
    - Self-intersection via BVHTree triangle-triangle overlap (excluding shared-vertex/edge neighbors).
    - Connected components count per object.
    - Multi-part / multi-color object separation & inter-part overlap check.
-   - Export round-trip verification (STL re-import in fresh Blender scene + 3MF ZIP/XML verification).
+   - Export round-trip verification (STL re-import in fresh Blender scene + 3MF ZIP/XML verification). For multicolor jobs verify RGB and A1 paint against each source face and check the material array lengths.
 3. Run **approximate** checks:
    - Wall thickness via inward raycast sampling (`BVHTree.ray_cast`).
-   - Minimum feature size heuristic from local edge/bounding extents.
+   - Minimum feature size heuristic from local edge/bounding extents. For reliefs inspect the short vertical-face samples and their XYZ locations separately from whole-mesh percentiles.
    - Overhang angle area ratio (`> 45 deg` / `> 55 deg` excluding bed-contact faces) and bed-contact area.
 4. Record explicit **not_performed** checks (slicer toolpath simulation, PETG thermal warping, physical fit verification).
 5. Write `<job_dir>/validation.json` and return honest aggregate status (`PASS`, `NEEDS_REVIEW`, or `FAIL`).
