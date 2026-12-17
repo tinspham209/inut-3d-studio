@@ -88,7 +88,7 @@ Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdli
 - [AGENTS.md](AGENTS.md) — Universal shared engineering rules (single source of truth).
 - [CLAUDE.md](CLAUDE.md), [GEMINI.md](GEMINI.md), [.github/copilot-instructions.md](.github/copilot-instructions.md), [.cursor/rules/inut-3d-studio.mdc](.cursor/rules/inut-3d-studio.mdc) — Thin cross-agent bridges pointing to `AGENTS.md` and `.agents/skills/`.
 - [.codex/config.toml](.codex/config.toml) — Optional project-local Codex sandbox config (`workspace-write`).
-- `.agents/skills/` — Eight portable Agent Skills (`image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`, `retro`).
+- `.agents/skills/` — Nine portable Agent Skills (`bambu-slice-preflight`, `image-analysis-spec`, `relief-25d-modeling`, `hard-surface-modeling`, `organic-approximation`, `parametric-modeling`, `multiview-visual-recheck`, `mesh-printability-validation`, `retro`).
 - [prompt.md](prompt.md) — Copy-paste reusable prompt playbook for interactive AI coding agent sessions.
 - `profiles/bambu_a1_petg.json` — Configurable Bambu Lab A1 PETG (0.4 mm nozzle) limits.
 - `scripts/` — `doctor.sh`, `generate.sh`, `orchestrate.py`, `run_pipeline_blender.py`, and `scripts/lib/` (`agent_adapters.py`, `common.py`, `blender_common.py`, `validate_mesh.py`, `render_views.py`, `export_artifacts.py`, `threemf.py`).
@@ -111,3 +111,31 @@ Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<
 - `2` — `NEEDS_REVIEW` (draft mode, approximate warnings, interactive handoff, or visual review unavailable/inconclusive)
 - `1` — `FAIL` (execution failure or deterministic mesh/dimension/export failure)
 - `64` — Invalid CLI arguments or unsupported input files
+
+## Optional Bambu Studio trial slice
+
+With Bambu Studio installed, use three trusted, fully resolved JSON configurations
+(machine, process and filament). The repository manufacturing limits JSON is
+not a slicer preset. Replace the example bed with the actual plate.
+
+```bash
+python3 scripts/bambu_preflight.py output/YOUR_JOB \
+  --machine /path/to/a1.json --process /path/to/process.json \
+  --filament /path/to/petg.json --bed "Textured PEI Plate"
+```
+
+Set BAMBU_CLI to the absolute executable path if discovery fails. The command
+checks A1, 0.4 mm, PETG and layer height fields, then asks Studio to slice
+model.stl in a temporary directory. Exit 0 means Studio completed and the ZIP
+contains nonempty plate G-code. Exit 2 means unverified. Temporary toolpaths
+are discarded. Review effective settings and color projects separately in Studio.
+The probe never changes the job verdict or sends a print.
+
+Custom visual adapters must now report actual reference inspection, all six
+view names, confidence and findings per the [review skill](.agents/skills/multiview-visual-recheck/SKILL.md).
+Older verdict-only responses yield NEEDS_REVIEW.
+
+Design references: [Blender headless practices](https://github.com/MartinRapcan/blender-claude-skill),
+[reference comparison](https://github.com/majidmanzarpour/blender-game-skills),
+[Bambu CLI usage](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
+and [3MF workflow](https://github.com/tkoenig/agent-skills/blob/main/skills/bambu-3mf/SKILL.md).
