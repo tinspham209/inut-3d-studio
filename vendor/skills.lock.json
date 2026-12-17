@@ -1,0 +1,111 @@
+{
+  "blender-skills": {
+    "url": "https://github.com/EL4CTEO/blender-skills.git",
+    "commit": "164b01d081a3a45920402b527c0dddb4b02a3b14",
+    "integration": "Vendor shared bpy, modifier, sculpt and GN tools. Adapt camera, rendering, QA and batch workflows to the existing pipeline.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/blender-skills.txt": {
+        "source": "LICENSE",
+        "sha256": "d81d0037e3a29a01ccfefaae420d5ba73e905cabf3995700e9075c7205c06cc5"
+      },
+      "vendor/upstream/blender/_bpyx.py": {
+        "source": "skills/blender-core/scripts/_bpyx.py",
+        "sha256": "9f7934d3cc15d8da31c0a737290fab3e18fa0b64f11f3aba2c4c68a629f281bc"
+      },
+      "vendor/upstream/blender/apply_stack.py": {
+        "source": "skills/blender-hardsurface-modeling/scripts/apply_stack.py",
+        "sha256": "b6d3210d1dea9eaaaa4f6455989825198f5dc3edbf39d78657b222833b630177"
+      },
+      "vendor/upstream/blender/sculpt_ops.py": {
+        "source": "skills/blender-sculpting/scripts/sculpt_ops.py",
+        "sha256": "6adb0bcb4322900dad1b6f00c17c0f14507085e44017a3c162e26f29bcf8c7aa"
+      },
+      "vendor/upstream/blender/gn_builder.py": {
+        "source": "skills/blender-geometry-nodes/scripts/gn_builder.py",
+        "sha256": "130a8aeda7dc373478ed19ad7f31dfb2dfaaed14a78893f4f52af332c5f5a938"
+      }
+    }
+  },
+  "blender-game-skills": {
+    "url": "https://github.com/majidmanzarpour/blender-game-skills.git",
+    "commit": "f5a1a73aad4a75911185df76dcafd60b1a506c6d",
+    "integration": "Adapt aligned contour overlap and height bands without Pillow, game rigging or animation.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/blender-game-skills.txt": {
+        "source": "LICENSE",
+        "sha256": "306512561953da83863404efe11ba8845c6a7cf47a8744321c7cbd67f9944304"
+      }
+    }
+  },
+  "blender-agent-skills": {
+    "url": "https://github.com/oh-ashen-one/blender-agent-skills.git",
+    "commit": "e45ebb2b4ef29eace83572f083daff94c10215a1",
+    "integration": "Adapt fixed target, comparable views and regression ledger.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/blender-agent-skills.txt": {
+        "source": "LICENSE",
+        "sha256": "160406e2c9609f51e7a742e1908560ad54e39ee124ffa26bae46da7c78bc7b4c"
+      }
+    }
+  },
+  "blender-claude-skill": {
+    "url": "https://github.com/MartinRapcan/blender-claude-skill.git",
+    "commit": "ae55304ca63c67cc6bce5c8ad447f8af8dc0e455",
+    "integration": "Adapt explicit contact, boolean and shell checks. No NumPy assembly dependency.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/blender-claude-skill.txt": {
+        "source": "LICENSE",
+        "sha256": "ac983c35a19c6ef96e63edaf29250979a53b6943cdffff0f4927e58da828df8d"
+      }
+    }
+  },
+  "bpy_skill": {
+    "url": "https://github.com/mattjamo/bpy_skill.git",
+    "commit": "3be7e5fafb9aca1e308c9f7152c5a01887ae3ef8",
+    "integration": "Reference only: evaluated object inventory. No socket or bridge.",
+    "license": "Apache-2.0",
+    "files": {}
+  },
+  "blender-expert-skills": {
+    "url": "https://github.com/edemaistre/blender-expert-skills.git",
+    "commit": "2c03822b33152cebe2f8fce2dded39de4ad8265c",
+    "integration": "Reference only: blockout and proportion review. No root license found.",
+    "license": "unverified",
+    "files": {}
+  },
+  "agent-skills": {
+    "url": "https://github.com/tkoenig/agent-skills.git",
+    "commit": "49b7313622e5198e314407e6340fa0b07869ff55",
+    "integration": "Reference only: Bambu Studio macOS CLI workflow. No root license found. No lib3mf fallback.",
+    "license": "unverified",
+    "files": {}
+  },
+  "bambu": {
+    "url": "https://github.com/voska/bambu.git",
+    "commit": "42470bc104b4f5ce64480594f2f0a340c28b4e80",
+    "integration": "Adapt preset resolution and per-plate prediction. No Go runtime or printer communication.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/bambu.txt": {
+        "source": "LICENSE",
+        "sha256": "d70323fa8b128d0625e8f8de940f8722d38cc756ec4e573e7fc597554c42d627"
+      }
+    }
+  },
+  "bbl": {
+    "url": "https://github.com/john-automates/bbl.git",
+    "commit": "7e90635b9c88df6eada63b96eff525c5ebe469cf",
+    "integration": "Adapt plate metadata and filament fallback. No Python packages or device access.",
+    "license": "MIT",
+    "files": {
+      "vendor/licenses/bbl.txt": {
+        "source": "LICENSE",
+        "sha256": "8684ffc79fe025f4efbfd459b17043848dfc8688cb4d6d5e55cbc2d867db2551"
+      }
+    }
+  }
+}
