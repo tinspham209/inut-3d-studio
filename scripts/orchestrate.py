@@ -614,11 +614,24 @@ def _write_report_md(
                 "| --- | --- | --- | --- | --- |",
             ]
         )
+        cavity_sections = []
         for chk in validation.get("checks", []):
             lines.append(
                 f"| `{chk['id']}` | `{chk['category']}` | `{chk.get('guarantee', False)}` | **{chk['status']}** | {chk.get('details', '')} |"
             )
+            if chk["id"] == "cavity_sections":
+                cavity_sections = chk["measured"]
         lines.append("")
+        if cavity_sections:
+            lines.append("### Cavity sections")
+            lines.append("")
+            for section in cavity_sections:
+                number = section.get("index", 0) + 1
+                location = f"`{section['object']}` at Z = {section['z_mm']} mm · " if "object" in section else ""
+                dimensions = section.get("dimensions_xy_mm")
+                size = f"{dimensions[0]} × {dimensions[1]} mm · " if dimensions else ""
+                lines.append(f"- {number}. {location}{size}**{section['status']}**. {section.get('details', '')}".rstrip())
+            lines.append("")
 
     lines.extend(
         [
@@ -702,7 +715,7 @@ def _write_retro_md(
             issues.append("Kiểm tra tự giao chưa đạt hoặc vượt ngân sách tam giác.")
             actions.append(("P1", f"`{source}`", "Giảm phân đoạn và kiểm tra vùng giao.",
                             "Chạy lại kiểm tra tự giao trong ngưỡng gốc.", "safe-fix"))
-        if not det_fails and not skipped:
+        if not det_fails and not skipped and not validation["summary"].get("deterministic_needs_review"):
             went_well.append(
                 f"Toàn bộ kiểm tra deterministic đều PASS ({objs} object, {tris} triangles, kích thước đo `{dims}` mm)."
             )
@@ -710,6 +723,11 @@ def _write_retro_md(
             cid = chk["id"]
             if chk["id"] == "export_roundtrip_consistency" and chk["status"] == "PASS":
                 went_well.append("Export STL & geometry-only 3MF round-trip khớp tọa độ milimét trong sai số cho phép.")
+            elif cid == "cavity_sections" and chk["status"] != "PASS":
+                issues.append(f"Lát cắt lòng cần kiểm tra: {chk.get('details')}")
+                actions.append(("P1", f"`{job_dir / 'specification.json'}` (`cavity_sections`) và `{source}`",
+                                "Đối chiếu vị trí điểm trong lòng, cao độ đo và kích thước từng lát trong validation.json.",
+                                "Xác định lát cần sửa hoặc đo lại.", "safe-fix"))
             elif chk["category"] == "deterministic" and chk["status"] == "FAIL":
                 issues.append(f"Lỗi deterministic `{cid}`: {chk.get('details')}")
                 if cid == "watertight_manifold":

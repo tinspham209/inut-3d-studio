@@ -80,3 +80,25 @@ flowchart TD
 `scripts/lib/palette.py` estimates the palette before agent handoff. A pending choice stops before modeling. The generator receives the selected colors through the spec. Blender applies them to viewport materials before saving and rendering. The exporter reads material indices after triangulation. `scripts/lib/threemf.py` handles standard RGB and `scripts/lib/bambu_color.py` writes the A1 assembly. A single printer placement translates the centered mesh onto the plate.
 
 `mesh_status` describes the measured geometry, `overall_status` includes draft and export policy and `job_status` includes the visual review. A skipped self-intersection check blocks PASS. Relief jobs report side samples separately with the shortest XYZ locations.
+
+Each object's `wall_thickness_approx` includes the count of sampled hits below the profile warning threshold and details for up to ten of the shortest. The face indices refer to the evaluated triangulated mesh. The source and hit locations are in world millimeters. `shares_edge` identifies adjacent triangles so the reviewer can find corner hits. All hits still contribute to the original thickness statistics.
+
+### Cavity sections
+
+Add `cavity_sections` to `specification.json` to measure a closed void at specific Z heights. Pass the spec with `--spec` or place it beside the model in the input job directory for `--validate-only`.
+
+```json
+{
+  "cavity_sections": [
+    {
+      "object": "BIC J23 fit ring",
+      "z_mm": 4.0,
+      "center_xy_mm": [0.0, 0.0],
+      "expected_xy_mm": [22.49695, 11.79892],
+      "tolerance_mm": 0.01
+    }
+  ]
+}
+```
+
+Use the printable object's exact name and world coordinates in millimeters. Put the XY point inside the cavity. At a vertex or face height the slice uses the cross-section approached from above. `validation.json` records the inner contour's XY bounds and spans for each section. The optional `expected_xy_mm` compares each span within `tolerance_mm`, which defaults to the profile's absolute dimension tolerance. The check fails for a missing cavity or a dimension outside tolerance. A point on the boundary or an open or branching contour requires review. These measurements cover the requested planes. Insertion clearance and physical fit require their own checks.

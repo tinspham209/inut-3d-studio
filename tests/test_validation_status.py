@@ -19,7 +19,7 @@ class ValidationTests(unittest.TestCase):
         val = json.loads((job / "validation.json").read_text())
         self.assertEqual(val["job_status"], "NEEDS_REVIEW")
         self.assertEqual(val["summary"]["deterministic_failures"], 0)
-        return {c["id"]: c for c in val["checks"]}
+        return val
 
     def test_skipped_intersection_requires_review(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -28,7 +28,8 @@ class ValidationTests(unittest.TestCase):
             path = Path(tmp) / "limited.json"
             path.write_text(json.dumps(profile))
             cube = next((ROOT / "tests/fixtures").glob("bench_01_*.py"))
-            checks = self.run_validation(tmp, cube, 20, "--profile", str(path))
+            val = self.run_validation(tmp, cube, 20, "--profile", str(path))
+            checks = {c["id"]: c for c in val["checks"]}
             self.assertEqual(checks["self_intersection"]["status"], "NOT_PERFORMED")
 
     def test_short_vertical_samples_include_positions(self):
@@ -42,9 +43,50 @@ bpy.ops.mesh.primitive_cube_add(size=20, location=(0, 0, 10))
 bpy.context.object.scale.x = .03
 bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
 """)
-            checks = self.run_validation(tmp, script, .6)
+            val = self.run_validation(tmp, script, .6)
+            checks = {c["id"]: c for c in val["checks"]}
             side = checks["relief_vertical_features"]
             self.assertEqual(side["status"], "WARN")
             sample = next(iter(side["measured"].values()))["shortest"][0]
             self.assertAlmostEqual(sample["width_mm"], .6, places=3)
             self.assertEqual(len(sample["xyz_mm"]), 3)
+            wall = val["objects"][0]["wall_thickness_approx"]
+            self.assertGreater(wall["below_warn"], 0)
+            ray = wall["shortest"][0]
+            self.assertAlmostEqual(ray["distance_mm"], .6, places=3)
+            self.assertAlmostEqual(abs(ray["source_xyz_mm"][0] - ray["hit_xyz_mm"][0]), .6, places=3)
+            self.assertNotEqual(ray["source_face_index"], ray["hit_face_index"])
+            self.assertFalse(ray["shares_edge"])
+
+    def test_cavity_section_distinguishes_hole_from_material_and_checks_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plate = next((ROOT / "tests/fixtures").glob("bench_05_*.py"))
+            section = {"object": "Parametric_Plate_With_Hole", "z_mm": 2, "center_xy_mm": [0, 0]}
+            spec = Path(tmp) / "spec.json"
+            spec.write_text(json.dumps({
+                "workflow_type": "parametric",
+                "requested_dimensions_mm": {"width": 60, "depth": 40, "height": 4},
+                "cavity_sections": [
+                    dict(section, expected_xy_mm=[12, 12]),
+                    dict(section, z_mm=0, expected_xy_mm=[12, 12]),
+                    dict(section, expected_xy_mm=[12.1, 12], tolerance_mm=.02),
+                    dict(section, center_xy_mm=[15, 0]),
+                    dict(section, center_xy_mm=[6, 0]),
+                ],
+            }))
+            proc = subprocess.run([str(ROOT / "scripts/generate.sh"), "--validate-only", str(plate),
+                                   "--spec", str(spec), "--agent", "none", "--output-dir", tmp],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            job = Path(proc.stdout.split("job_dir=")[-1].strip())
+            val = json.loads((job / "validation.json").read_text())
+            checks = {c["id"]: c for c in val["checks"]}
+            cavity = checks["cavity_sections"]
+            self.assertEqual(cavity["status"], "FAIL")
+            self.assertEqual(val["summary"]["deterministic_failures"], 1)
+            measured = cavity["measured"]
+            self.assertEqual([s["status"] for s in measured], ["PASS", "PASS", "FAIL", "FAIL", "NEEDS_REVIEW"])
+            self.assertEqual(measured[0]["dimensions_xy_mm"], [12, 12])
+            self.assertEqual(measured[1]["dimensions_xy_mm"], [12, 12])
+            self.assertNotIn("dimensions_xy_mm", measured[3])
+            self.assertIn("12.0 × 12.0 mm", (job / "report.md").read_text())

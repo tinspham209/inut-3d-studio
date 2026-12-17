@@ -18,6 +18,7 @@ from mathutils import Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
 
 from lib.blender_common import get_mm_scale_factor, get_printable_mesh_objects
+from lib.cavity_sections import validate_cavity_sections
 
 
 def _tri_intersects_tri_exact(
@@ -70,6 +71,7 @@ def _build_evaluated_tri_bmesh_mm(
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.verts.ensure_lookup_table()
     bm.edges.ensure_lookup_table()
+    bm.faces.index_update()
     bm.faces.ensure_lookup_table()
     bm.normal_update()
     return bm
@@ -164,14 +166,13 @@ def _check_self_intersections(
 
 
 def _estimate_wall_thickness_raycast(
-    bm: bmesh.types.BMesh, bvh: BVHTree, max_samples: int
+    bm: bmesh.types.BMesh, bvh: BVHTree, max_samples: int, warn_mm: float
 ) -> Dict[str, Any]:
     """Approximate wall thickness via inward raycast from sampled face centroids."""
     faces = list(bm.faces)
-    if not faces:
-        return {"samples_attempted": 0, "samples_hit": 0, "min_mm": None, "p05_mm": None, "median_mm": None}
     step = max(1, len(faces) // max_samples)
     distances: List[float] = []
+    short_hits = []
     attempted = 0
     for f in faces[::step]:
         if f.calc_area() < 1e-5:
@@ -180,22 +181,35 @@ def _estimate_wall_thickness_raycast(
         if n.length < 1e-6:
             continue
         attempted += 1
-        origin = f.calc_center_median() - n * 1e-3
+        center = f.calc_center_median()
+        origin = center - n * 1e-3
         direction = -n
         hit_loc, _hit_n, hit_idx, hit_dist = bvh.ray_cast(origin, direction)
         if hit_loc is not None and hit_idx != f.index and hit_dist is not None and hit_dist > 1e-4:
-            distances.append(float(hit_dist) + 1e-3)
-    if not distances:
-        return {"samples_attempted": attempted, "samples_hit": 0, "min_mm": None, "p05_mm": None, "median_mm": None}
+            distance = float(hit_dist) + 1e-3
+            distances.append(distance)
+            if distance < warn_mm:
+                short_hits.append((distance, f, hit_idx, center, hit_loc))
     distances.sort()
-    p05_idx = min(len(distances) - 1, max(0, int(0.05 * len(distances))))
-    med_idx = len(distances) // 2
+    shortest = []
+    for distance, face, hit_index, center, hit_location in sorted(short_hits, key=lambda hit: hit[0])[:10]:
+        hit_face = bm.faces[hit_index]
+        shortest.append({
+            "distance_mm": round(distance, 4),
+            "source_face_index": face.index,
+            "hit_face_index": hit_index,
+            "source_xyz_mm": [round(c, 4) for c in center],
+            "hit_xyz_mm": [round(c, 4) for c in hit_location],
+            "shares_edge": any(edge in hit_face.edges for edge in face.edges),
+        })
     return {
         "samples_attempted": attempted,
         "samples_hit": len(distances),
-        "min_mm": round(distances[0], 4),
-        "p05_mm": round(distances[p05_idx], 4),
-        "median_mm": round(distances[med_idx], 4),
+        "min_mm": round(distances[0], 4) if distances else None,
+        "p05_mm": round(distances[int(0.05 * len(distances))], 4) if distances else None,
+        "median_mm": round(distances[len(distances) // 2], 4) if distances else None,
+        "below_warn": len(short_hits),
+        "shortest": shortest,
     }
 
 
@@ -458,7 +472,10 @@ def validate_scene(
                 )
 
             # Approximate wall thickness
-            wt = _estimate_wall_thickness_raycast(bm, bvh, int(limits["wall_thickness_ray_samples_per_object"]))
+            wt = _estimate_wall_thickness_raycast(
+                bm, bvh, int(limits["wall_thickness_ray_samples_per_object"]),
+                float(thresh["min_wall_thickness_warn_mm"]),
+            )
             if (specification or {}).get("workflow_type") == "relief_25d":
                 relief_samples[obj.name] = _relief_side_samples(
                     bm, bvh, float(thresh["min_feature_size_warn_mm"]), float(tol["degenerate_face_area_mm2"]))
@@ -542,6 +559,12 @@ def validate_scene(
                 "details": dim_detail,
             }
         )
+        if specification and "cavity_sections" in specification:
+            cavity_check = validate_cavity_sections(
+                bmeshes, specification["cavity_sections"], float(tol["dimension_tolerance_mm"]),
+            )
+            if cavity_check:
+                checks.append(cavity_check)
 
         # ---- Check 2: Build volume (deterministic) ----
         fits_bv = overall_dims[0] <= bv["x"] and overall_dims[1] <= bv["y"] and overall_dims[2] <= bv["z"]
