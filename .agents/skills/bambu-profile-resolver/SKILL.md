@@ -5,10 +5,11 @@ description: Resolve trusted local BBL machine, process and PETG presets for an 
 
 Follow [AGENTS.md](../../../AGENTS.md). See [source provenance](../../../vendor/skills.lock.json).
 
-Use a profiles directory containing BBL.json and its BBL subtree. Select exact
-names from machine_list, process_list and filament_list. Do not guess a nearby
-printer or substitute PLA. Use --profiles-root with scripts/bambu_preflight.py,
-or profiles_root in a trusted --studio-config JSON file.
+Use a profiles directory containing BBL.json and its BBL subtree. The A1
+writer resolves the stock machine, 0.20 mm Standard process and Generic PETG
+for the project. The installed profile directory is detected relative to the
+Studio binary and can be set with `BAMBU_PROFILES_ROOT`. For a separate STL
+experiment use `--profiles-root` or `profiles_root` in `--studio-config`.
 
 Resolve each chain parent first, then includes in order, then the selected
 preset. Verify the nozzle, material, bed and process settings before slicing.

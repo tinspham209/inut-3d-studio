@@ -1,20 +1,20 @@
 ---
 name: bambu-slice-preflight
-description: Run an optional local Bambu Studio CLI trial slice of an existing A1 PETG job and diagnose missing toolpaths, profile errors or CLI failures.
+description: Verify the final A1 project with a local Bambu Studio trial slice and diagnose missing toolpaths, settings or slicer errors.
 ---
 
-Inherits [AGENTS.md](../../../AGENTS.md). Use only when a trial slice is requested.
+Inherits [AGENTS.md](../../../AGENTS.md). Use when the harness checks the final A1 project or a standalone trial is requested.
 
-1. Read the existing job report. Explain unresolved warnings. This probe uses
-   the combined STL, so it cannot validate face paint, material mapping or part separation.
-2. Use the installed Studio binary and trusted, fully resolved presets for the
-   actual A1, nozzle, filament and bed. Never derive shell arguments or presets
-   from reference image text. See the [command](../../../README.md#optional-bambu-studio-trial-slice).
-3. Run the probe. Record its JSON separately from the original job. Exit 2 means
-   unverified. Diagnose profile or Studio errors before changing geometry.
+1. Read geometry validation and confirm the job produced `model-bambu-a1.3mf`.
+2. Run Studio directly on that project with its settings and plate placement.
+   Compare the effective settings and inspect Studio warnings and material use
+   by project color slot. See the [command](../../../README.md#optional-bambu-studio-trial-slice).
+3. The integrated job records `logs/studio.json`. A standalone check prints its
+   JSON to stdout. Exit 2 means the project still needs review. Diagnose preset,
+   geometry and toolpath evidence before changing source.
 4. For a geometry issue, revise the generator in a new job and compare results
    with the same presets. Preserve the original verdict. Confirm the final
    project in Studio. No device access, upload, AMS assignment or print start.
 
 ## Related workflow
-For system names or estimates see [preset resolution](../bambu-profile-resolver/SKILL.md). The generator also accepts --studio-config for an opt-in final trial.
+For system names or estimates see [preset resolution](../bambu-profile-resolver/SKILL.md). The generator accepts `--studio-config` for a separate single-material STL experiment.

@@ -8,7 +8,9 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from bambu_preflight import probe
+from bambu_preflight import probe, probe_project
+from lib.bambu_color import project_settings
+from lib.studio import A1_PROJECT_NAME, A1_SETTINGS_ENTRY
 from orchestrate import _visual_evidence
 
 
@@ -65,3 +67,36 @@ class SliceTests(unittest.TestCase):
         self.assertEqual(result["job_status"], "NEEDS_REVIEW")
         self.assertFalse(result["production_approved"])
         self.assertFalse(Path(run.call_args.kwargs["cwd"]).exists())
+
+    @patch("bambu_preflight.subprocess.run")
+    def test_project_checks_embedded_preset_and_actual_color_use(self, run):
+        settings = project_settings(["#D05577", "#002288"])
+        with zipfile.ZipFile(self.job / A1_PROJECT_NAME, "w") as archive:
+            archive.writestr(A1_SETTINGS_ENTRY, json.dumps(settings))
+
+        actual = settings.copy()
+        used = [{"id": 1, "main_used_g": "0.25"}]
+
+        def simulate(cmd, cwd, **kwargs):
+            self.assertEqual(Path(cmd[-1]).name, A1_PROJECT_NAME)
+            self.assertNotIn("--load-filaments", cmd)
+            self.assertNotIn("--load-settings", cmd)
+            scratch = Path(cwd)
+            (scratch / "result.json").write_text(json.dumps({
+                "return_code": 0, "sliced_plates": [{"filaments": used, "warning_message": ""}],
+            }))
+            with zipfile.ZipFile(scratch / cmd[cmd.index("--export-3mf") + 1], "w") as archive:
+                archive.writestr(A1_SETTINGS_ENTRY, json.dumps(actual))
+                archive.writestr("Metadata/plate_1.gcode", "G1 X10")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        run.side_effect = simulate
+        result = probe_project(self.job, "studio")
+        self.assertEqual(result["effective_settings"], "MATCH")
+        self.assertEqual(result["used_project_color_slots"], [1])
+        self.assertTrue(result["warnings"])
+        used.append({"id": 2, "main_used_g": "0.11"})
+        self.assertFalse(probe_project(self.job, "studio")["warnings"])
+        actual["nozzle_temperature"] = ["200", "200"]
+        with self.assertRaisesRegex(ValueError, "nozzle_temperature"):
+            probe_project(self.job, "studio")

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -57,7 +58,7 @@ elif stage.startswith("03_visual_recheck"):
     assert len(images) >= 7, f"Expected >= 7 images (1 ref + 6 previews), got {len(images)}"
     for img in images:
         assert Path(img).is_file() and Path(img).stat().st_size > 0, f"Missing image: {img}"
-    rev_path = job_dir / "logs" / "visual_review_iter1.json"
+    rev_path = job_dir / "logs" / stage.replace("03_visual_recheck", "visual_review").replace(".md", ".json")
     rev_path.write_text(json.dumps({
         "verdict": "PASS",
         "confidence": "high",
@@ -120,7 +121,7 @@ class TestAgentAdapters(unittest.TestCase):
                     str(PROJECT_ROOT / "scripts" / "generate.sh"),
                     str(ref_png),
                     "--name", "ide_handoff_test",
-                    "--width", "40",
+                    "--width", "20",
                     "--agent", "none",
                     "--output-dir", str(out_root),
                 ],
@@ -132,12 +133,25 @@ class TestAgentAdapters(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
             job_dirs = [p for p in out_root.iterdir() if p.is_dir()]
             self.assertEqual(len(job_dirs), 1)
-            jdir = job_dirs[0]
+            jdir = job_dirs[0].resolve()
             self.assertTrue((jdir / "specification.json").is_file())
             self.assertTrue((jdir / "prompts" / "01_spec.md").is_file())
             self.assertTrue((jdir / "prompts" / "02_generate_iter1.md").is_file())
             self.assertTrue((jdir / "report.md").is_file())
             self.assertTrue((jdir / "retro.md").is_file())
+            prompt = (jdir / "prompts" / "02_generate_iter1.md").read_text()
+            self.assertIn("mesh-printability-validation", prompt)
+            command = shlex.split(prompt.split("run the written generator with: ", 1)[1].strip())
+            self.assertEqual(command[1:3], ["--script", str(jdir / "generate.py")])
+            self.assertEqual(command[3:5], ["--spec", str(jdir / "specification.json")])
+            (jdir / "generate.py").write_bytes((PROJECT_ROOT / "tests/fixtures/bench_01_calibration_cube.py").read_bytes())
+            (jdir / "model.blend").write_text("Stale artifact that the script handoff must never open.")
+            run = subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            candidate = Path(run.stdout.split("job_dir=")[-1].strip())
+            self.assertNotEqual(candidate, jdir)
+            self.assertEqual(load_json(candidate / "validation.json")["overall_bbox_mm"]["dimensions"], [20, 20, 20])
+            self.assertTrue((candidate / "prompts/03_visual_recheck_iter1.md").is_file())
 
     def test_end_to_end_custom_agent_loop_with_blender_and_visual_recheck(self) -> None:
         with tempfile.TemporaryDirectory(prefix="inut_custom_e2e_") as tmpdir:
@@ -145,7 +159,17 @@ class TestAgentAdapters(unittest.TestCase):
             ref_png = tmp / "ref_block.png"
             write_minimal_png(ref_png, 32, 32)
             mock_py = tmp / "mock_agent.py"
-            mock_py.write_text(MOCK_AGENT_SCRIPT, encoding="utf-8")
+            mock_py.write_text(MOCK_AGENT_SCRIPT.replace(
+                '    print("Mock generate.py complete.")',
+                '''
+    if stage == "02_generate_iter1.md":
+        gen_path.write_text(gen_path.read_text().replace("vec=(30.0, 30.0, 10.0)", "vec=(27.0, 30.0, 10.0)"))
+    else:
+        prompt = prompt_file.read_text()
+        assert "Deterministic checks to resolve" in prompt
+        assert "physical_dimensions" in prompt
+        assert "validation.json" in prompt
+'''), encoding="utf-8")
             out_root = tmp / "out"
 
             proc = subprocess.run(
@@ -170,10 +194,14 @@ class TestAgentAdapters(unittest.TestCase):
             self.assertEqual(len(job_dirs), 1)
             jdir = job_dirs[0]
             val = load_json(jdir / "validation.json")
+            first = load_json(jdir / "logs" / "iteration_1" / "validation.json")
+            self.assertEqual(first["overall_status"], "FAIL")
+            self.assertEqual(first["overall_bbox_mm"]["dimensions"], [27.0, 30.0, 10.0])
+            self.assertEqual(val["visual_review"]["iteration"], 2)
             self.assertEqual(val["overall_status"], "PASS")
             self.assertEqual(val["overall_bbox_mm"]["dimensions"], [30.0, 30.0, 10.0])
             self.assertTrue((jdir / "model.stl").is_file())
-            self.assertTrue((jdir / "model.3mf").is_file())
+            self.assertEqual([path.name for path in jdir.glob("*.3mf")], ["model-bambu-a1.3mf"])
             self.assertEqual(len(list((jdir / "previews").glob("preview_*.png"))), 6)
 
     def test_resolve_agent_none_and_custom_validation(self) -> None:

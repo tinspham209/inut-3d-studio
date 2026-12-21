@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import os
 import re
 import secrets
@@ -256,6 +257,34 @@ def run_subprocess(
             fh.write("\n--- STDERR ---\n")
             fh.write(proc.stderr or "")
     return proc
+
+
+DIMENSION_AXES = ("width", "depth", "height")
+
+
+def requested_dimensions(spec):
+    """Read optional target axes, rejecting values that cannot constrain a measurement."""
+    dims = spec.get("requested_dimensions_mm")
+    if dims is None:
+        return {}
+    if not isinstance(dims, dict):
+        raise ValueError("requested_dimensions_mm must be an object")
+    for axis in DIMENSION_AXES:
+        value = dims.get(axis)
+        if value is None:
+            continue
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value) and value > 0
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError(f"requested_dimensions_mm.{axis} must be a finite positive number in mm")
+    return dims
+
+
+def missing_dimension_axes(spec):
+    dims = requested_dimensions(spec)
+    return [axis for axis in DIMENSION_AXES if dims.get(axis) is None]
 
 
 def write_minimal_png(path: Path, width: int = 16, height: int = 16, rgb: Tuple[int, int, int] = (200, 60, 40)) -> None:

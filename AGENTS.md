@@ -3,12 +3,12 @@
 All AI coding agents (Codex CLI, Claude Code, OpenCode, Antigravity, Gemini CLI, Cursor, Windsurf, GitHub Copilot, or custom local agents) and all project skills in this repository inherit the shared rules below. Skills and agent-specific bridge files MUST NOT duplicate these rules; they only point here or define skill-specific triggers, constraints, workflows, and acceptance criteria.
 
 ## 1. Environment & Tooling Boundaries
-- **Approved Stack**: Any local AI coding agent (CLI or IDE-integrated), Blender LTS (`--background --factory-startup --python-exit-code 1`), Blender bundled Python, and Python standard library. An optional separate trial slice may invoke the locally installed Bambu Studio CLI.
+- **Approved Stack**: Any local AI coding agent (CLI or IDE-integrated), Blender LTS (`--background --factory-startup --python-exit-code 1`), Blender bundled Python, and Python standard library. The Bambu A1 project can be trial-sliced with the locally installed Bambu Studio CLI.
 - **Forbidden**: External Image-to-3D APIs, paid third-party 3D generation services, external Python packages (`pip install`), Docker, required MCP servers, or modifying global user agent configs (`~/.codex/*`, `~/.claude/*`, `~/.config/*`, etc.).
 - **Permissions**: Use workspace-scoped write permissions (`workspace-write` / `acceptEdits` / `accept-edits`). Never require sandbox bypass or permission-skip flags as default.
 - **Honest Capability Boundaries**:
   - Do NOT claim neural image-to-3D reconstruction is available.
-  - Do NOT claim support for Bambu Studio slicing profiles, G-code generation, or AMS filament mapping in exported `.3mf` files. A1 project colors and preset names are for import and review only.
+  - The A1 project targets the repository printer, nozzle and material baseline. Only claim checked settings and toolpaths if the local Studio trial confirms them. Trial toolpaths stay temporary. AMS slot assignment and print submission are outside the export workflow.
   - Do NOT claim a model is production-approved without external slicer review and a physical sample where necessary.
 
 ## 2. Untrusted Input Security Policy
@@ -19,7 +19,7 @@ All AI coding agents (Codex CLI, Claude Code, OpenCode, Antigravity, Gemini CLI,
 ### Color decision before modeling
 - At intake, group nearby shades and ignore transparent pixels and anti-aliasing. When there are more than four main colors, tell the user how many were found and recommend four specific colors with names and HEX codes. Explain which colors merge or disappear and flag lost contrast in lettering, outlines or symbols.
 - Ask whether to accept the four, keep all original colors, or choose a custom set of four. Wait for an explicit choice before modeling. A prior choice for the same image is sufficient. Automated runs without an answer must return NEEDS_REVIEW and save the question. Four is a recommendation, not a printer limit.
-- Record the decision in `specification.json` under `print_palette`. For multicolor jobs keep the STL, geometry 3MF, standard RGB 3MF and A1 color project distinct. Never infer AMS slots.
+- Record the decision in `specification.json` under `print_palette`. Emit `model.blend`, `model.stl` and one `model-bambu-a1.3mf` per generated job, including single-color jobs. Preserve face colors in the A1 project. Never infer AMS slots.
 
 ## 3. Canonical Millimeter Coordinate Convention
 Every generated Blender script (`generate.py`) MUST configure the scene identically:
@@ -53,6 +53,7 @@ Load numeric limits from `profiles/bambu_a1_petg.json` (default 0.4 mm nozzle, 2
   - `PASS`: All deterministic checks passed, export round-trip verified, no blocking warnings, and visual review passed (when applicable).
   - `NEEDS_REVIEW`: Deterministic checks passed, but draft mode is active, approximate manufacturing warnings exist, or visual review was unavailable / inconclusive.
   - `FAIL`: Execution error or any deterministic geometry, dimension, or export verification failure.
+- For new models and source repairs, use [the job workflow](prompt.md#workflow-cho-job-in-moi-va-vong-sua) and the [mesh printability skill](.agents/skills/mesh-printability-validation/SKILL.md). Use the new job directory reported by the CLI as the evidence for each run. For inspection of a saved mesh, use `--validate-only`.
 
 ## 7. Post-Job Retro Discipline
 - Every job MUST automatically trigger the `retro` skill (`.agents/skills/retro/SKILL.md`) and write `retro.md` inside its job directory with three required sections: **Làm tốt**, **Chưa tốt / Vướng**, and **Action: Sửa gì ở đâu trong source hiện tại**.

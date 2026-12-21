@@ -1,15 +1,14 @@
-"""Optional offline slice probe of an existing job's single-material STL."""
+"""Offline slice checks for Bambu projects and opt-in STL preset experiments."""
 import argparse
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import zipfile
 from xml.etree.ElementTree import ParseError
 
-from lib.studio import KINDS, estimates, resolve_preset
+from lib.bambu_color import check_settings
+from lib.studio import A1_PROJECT_NAME, A1_SETTINGS_ENTRY, KINDS, estimates, resolve_preset, studio_binary
 
 
 def first(value):
@@ -79,7 +78,7 @@ def probe(job, profiles, binary, bed, profiles_root=None):
         output = Path(tmp) / "probe.3mf"
         cmd = [binary, "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
                "--curr-bed-type", bed, "--arrange", "1", "--slice", "0", "--outputdir", tmp,
-               "--export-3mf", output.name, str(model)]
+               "--datadir", tmp, "--export-3mf", output.name, str(model)]
         result = subprocess.run(cmd, cwd=tmp, capture_output=True, timeout=300)
         if result.returncode:
             raise ValueError(f"Studio exit {result.returncode}: {result.stderr[-500:].decode(errors='replace')}")
@@ -115,9 +114,61 @@ def run_config(job, config_path):
         return {"slice": "UNVERIFIED", "reason": str(exc), "production_approved": False}
 
 
-def studio_binary():
-    return (os.getenv("BAMBU_CLI") or shutil.which("bambu-studio")
-            or "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")
+def probe_project(job, binary):
+    model = (job / A1_PROJECT_NAME).resolve()
+    with zipfile.ZipFile(model) as project:
+        settings = json.loads(project.read(A1_SETTINGS_ENTRY))
+        check_settings(settings)
+    with tempfile.TemporaryDirectory(prefix="inut-a1-project-") as tmp:
+        scratch = Path(tmp)
+        output = scratch / "trial.3mf"
+        command = [binary, "--datadir", tmp, "--outputdir", tmp, "--arrange", "0", "--slice", "0",
+                   "--export-3mf", output.name, str(model)]
+        run = subprocess.run(command, cwd=tmp, capture_output=True, text=True, timeout=300)
+        metadata = scratch / "result.json"
+        result = json.loads(metadata.read_text()) if metadata.is_file() else {}
+        if run.returncode or result.get("return_code") not in (0, "0"):
+            detail = result.get("error_string") or run.stderr[-500:] or run.stdout[-500:]
+            raise ValueError(f"Bambu Studio slice did not succeed (exit {run.returncode}): {detail.strip()}")
+        with zipfile.ZipFile(output) as archive:
+            bad = archive.testzip()
+            plates = [entry for entry in archive.infolist() if entry.filename.startswith("Metadata/plate_")
+                      and entry.filename.endswith(".gcode") and entry.file_size]
+            if bad or not plates:
+                raise ValueError("Studio did not provide a valid nonempty plate toolpath.")
+            actual = json.loads(archive.read(A1_SETTINGS_ENTRY))
+            fields = ("printer_model", "printer_settings_id", "print_settings_id", "nozzle_diameter",
+                      "layer_height", "curr_bed_type", "filament_type", "filament_colour", "filament_settings_id",
+                      "nozzle_temperature", "textured_plate_temp")
+            differences = [field for field in fields if settings[field] != actual.get(field)]
+            if differences:
+                raise ValueError("Studio used different project settings: " + ", ".join(differences))
+            slices = result.get("sliced_plates", [])
+            if len(slices) != len(plates):
+                raise ValueError("Studio did not report diagnostics for every sliced plate.")
+            warnings = [row["warning_message"] for row in slices if row.get("warning_message")]
+            used = {int(filament["id"]) for row in slices for filament in row.get("filaments", [])
+                    if float(filament.get("main_used_g") or 0) > 0}
+            missing = sorted(set(range(1, len(settings["filament_colour"]) + 1)) - used)
+            if missing:
+                warnings.append(f"No model toolpaths were reported for project color slots {missing}.")
+            return {"slice": "COMPLETED", "plates": len(plates), "source": str(model),
+                    "scope": "Bambu A1 project", "effective_settings": "MATCH",
+                    "estimates": estimates(archive, plates), "warnings": warnings,
+                    "used_project_color_slots": sorted(used), "bed": settings["curr_bed_type"],
+                    "production_approved": False}
+
+
+def check_project(job):
+    binary = studio_binary()
+    if not Path(binary).is_file():
+        return {"slice": "NOT_PERFORMED", "reason": "Bambu Studio CLI is unavailable.",
+                "production_approved": False}
+    try:
+        return probe_project(job, binary)
+    except (OSError, ValueError, KeyError, ParseError, TypeError, AttributeError,
+            zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
+        return {"slice": "UNVERIFIED", "reason": str(exc), "production_approved": False}
 
 
 def main():
@@ -125,9 +176,15 @@ def main():
     parser.add_argument("job", type=Path)
     parser.add_argument("--profiles-root", type=Path, help="Directory containing BBL.json. Use preset names instead of file paths.")
     for key in KINDS:
-        parser.add_argument("--" + key, required=True)
-    parser.add_argument("--bed", required=True)
+        parser.add_argument("--" + key)
+    parser.add_argument("--bed")
     args = parser.parse_args()
+    if not any([args.profiles_root, args.bed, *(getattr(args, key) for key in KINDS)]):
+        result = check_project(args.job)
+        print(json.dumps(result))
+        return 0 if result["slice"] == "COMPLETED" and not result["warnings"] else 2
+    if not (args.machine and args.process and args.filament and args.bed):
+        parser.error("An STL preset experiment requires --machine, --process, --filament, and --bed.")
     binary = studio_binary()
     try:
         profiles = [args.machine, args.process, args.filament]

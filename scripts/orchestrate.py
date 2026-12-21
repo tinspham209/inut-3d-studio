@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -29,6 +31,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import palette
+from lib.studio import A1_PROJECT_NAME
 from lib.agent_adapters import (  # noqa: E402
     SUPPORTED_AGENTS,
     AgentInfo,
@@ -47,6 +50,8 @@ from lib.common import (  # noqa: E402
     inspect_image_metadata,
     load_json,
     load_profile,
+    missing_dimension_axes,
+    requested_dimensions,
     run_subprocess,
     sanitize_slug,
     save_json,
@@ -68,7 +73,7 @@ def _positive_float(val: str) -> float:
         num = float(val)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"Expected numeric millimeter value, got {val!r}") from exc
-    if num <= 0 or num > 10000:
+    if not math.isfinite(num) or num <= 0 or num > 10000:
         raise argparse.ArgumentTypeError(f"Dimension must be > 0 and <= 10000 mm, got {num}")
     return num
 
@@ -174,6 +179,9 @@ Update `{spec_path}` in place as valid JSON with:
 - Populated `visible_geometry`, `hidden_geometry`, `observed_features`, `inferred_features`
 - Populated `assumptions`, `uncertainties`, `clarification_questions`, and `draft_mode` (true if critical dimensions are missing)
 - Populated `parts` list with expected millimeter proportions.
+- Separate measured, inferred and unknown fit-critical dimensions such as bore, seat, slot and wall.
+- For a closed cavity with a known measurement plane, add `cavity_sections` with the exact part name,
+  world-mm `z_mm` and `center_xy_mm`. Set `expected_xy_mm` only from a known target.
 
 Reference file paths (read/inspect these directly if not pre-attached):
 {json.dumps([str(p) for p in input_paths], indent=2)}
@@ -191,6 +199,8 @@ def _generate_prompt(
     input_paths: List[Path],
     iteration: int,
     feedback: Optional[str] = None,
+    handoff_command: Optional[str] = None,
+    profile_path: Path = DEFAULT_PROFILE_PATH,
 ) -> str:
     wf = spec.get("workflow_type", "hard_surface")
     skill_name = WORKFLOW_TO_SKILL.get(wf, "hard-surface-modeling")
@@ -202,11 +212,12 @@ def _generate_prompt(
     )
     return f"""Follow `AGENTS.md` and the skill instructions in `.agents/skills/{skill_name}/SKILL.md`.
 
-Read .agents/skills/blender-headless-tools/SKILL.md. Use lib.modeling for
+Read .agents/skills/blender-headless-tools/SKILL.md and
+.agents/skills/mesh-printability-validation/SKILL.md. Use lib.modeling for
 applicable bevel, remesh or procedural graph operations. For repetitive
 geometry, consult .agents/skills/blender-geometry-nodes/SKILL.md.
 Task (Iteration {iteration}):
-Write a complete, standalone, reproducible Blender LTS Python script at `{gen_path}` that builds the 3D printable model described in `{job_dir / 'specification.json'}` for the active manufacturing profile (`profiles/bambu_a1_petg.json`).
+Write a complete, standalone, reproducible Blender LTS Python script at `{gen_path}` that builds the 3D printable model described in `{job_dir / 'specification.json'}` for the active manufacturing profile (`{profile_path}`).
 
 Reference file paths:
 {json.dumps([str(p) for p in input_paths], indent=2)}
@@ -223,8 +234,12 @@ Requirements:
 - Use real material indices per face. The pipeline exports color files automatically.
 - Assign simple Viewport/Workbench materials via `assign_color_material(...)`.
 - For SVG inputs, use `import_svg_extruded(...)` to preserve accurate closed contours.
+- Keep measured envelope and fit dimensions fixed while repairing seams, Boolean artifacts or thin features.
+- Recheck bores, seats and mating clearances after Boolean, bevel, remesh and final transforms.
+- Use validation.json to locate affected parts and faces. Keep wall-ray warnings approximate.
 {feedback_block}
-Do NOT patch exported `.stl` or `.3mf` files. Write `{gen_path}` cleanly; the orchestrator will execute it via headless Blender next.
+Do NOT patch exported `.stl` or `.3mf` files. Write `{gen_path}` cleanly.
+{f'From the repository root, run the written generator with: {handoff_command}' if handoff_command else 'The orchestrator will execute the generator via headless Blender next.'}
 """
 
 
@@ -249,6 +264,8 @@ Rendered 6-view Workbench preview(s):
 
 Validation summary:
 {json.dumps(validation.get('summary', {}), indent=2)}
+Read `{job_dir / 'validation.json'}` for mesh, cavity and export evidence before recommending edits.
+Keep the image comparison separate from physical fit and slicer review.
 
 Use .agents/skills/silhouette-comparison/SKILL.md and .agents/skills/print-orientation/SKILL.md.
 Compare calibrated landmarks. Orientation suggestions are per part, approximate only:
@@ -345,10 +362,11 @@ def _run_agent_generate_stage(
     model: Optional[str],
     custom_cmd: Optional[str],
     iteration: int,
+    profile_path: Path,
     feedback: Optional[str] = None,
 ) -> Tuple[bool, str]:
     gen_path = job_dir / "generate.py"
-    prompt = _generate_prompt(job_dir, spec, input_paths, iteration, feedback=feedback)
+    prompt = _generate_prompt(job_dir, spec, input_paths, iteration, feedback=feedback, profile_path=profile_path)
     prompt_file = job_dir / "prompts" / f"02_generate_iter{iteration}.md"
 
     res = run_agent(
@@ -394,6 +412,23 @@ def _visual_evidence(data):
             "note": "Review inconclusive or missing view evidence." if verdict == "NEEDS_REVIEW" else ""}
 
 
+PREVIEW_NAMES = {f"preview_{view}.png" for view in ("front", "back", "left", "right", "top", "perspective")}
+
+
+def _review_images_ready(references, previews):
+    return (bool(references) and {p.name for p in previews} == PREVIEW_NAMES
+            and all(p.is_file() and p.stat().st_size for p in [*references, *previews]))
+
+
+def _save_visual_prompt(job_dir, references, validation, iteration=1):
+    previews = sorted((job_dir / "previews").glob("preview_*.png"))
+    if _review_images_ready(references, previews):
+        path = job_dir / "prompts" / f"03_visual_recheck_iter{iteration}.md"
+        path.write_text(_visual_recheck_prompt(job_dir, references, previews, validation, iteration), encoding="utf-8")
+        return path
+    return None
+
+
 def _run_agent_visual_recheck(
     agent: AgentInfo,
     job_dir: Path,
@@ -406,9 +441,7 @@ def _run_agent_visual_recheck(
     iteration: int,
 ) -> Dict[str, Any]:
     review_json_path = job_dir / "logs" / f"visual_review_iter{iteration}.json"
-    expected = {f"preview_{v}.png" for v in ("front", "back", "left", "right", "top", "perspective")}
-    if (not input_paths or {p.name for p in preview_paths} != expected
-            or any(not p.is_file() or not p.stat().st_size for p in input_paths + preview_paths)):
+    if not _review_images_ready(input_paths, preview_paths):
         return {"status": "NEEDS_REVIEW", "performed": False, "reference_images_inspected": False,
                 "note": "Reference or one of the six required preview images is missing."}
     all_imgs = list(input_paths) + list(preview_paths)
@@ -480,6 +513,27 @@ def _run_agent_visual_recheck(
     }
 
 
+def _validation_repair_feedback(job_dir, validation):
+    checks = validation["checks"]
+    failures = [check for check in checks if check["category"] == "deterministic" and check["status"] == "FAIL"]
+    skipped = next((check for check in checks if check["id"] == "self_intersection"
+                    and check["status"] == "NOT_PERFORMED"), None)
+    if not failures and skipped is None:
+        return None
+    instructions = [
+        f"Read {job_dir / 'validation.json'} for per-part measurements and face locations.",
+        "Repair generate.py while preserving specified dimensions, mating geometry and the print palette.",
+    ]
+    if failures:
+        instructions.append("Deterministic checks to resolve:\n" + json.dumps(failures, indent=2))
+    if skipped:
+        instructions.append(
+            "Self-intersection was not checked. Reduce unnecessary tessellation in the named part "
+            "while preserving its profile, holes and clearances. Keep the configured triangle budget.\n"
+            + skipped["details"])
+    return "\n".join(instructions)
+
+
 def _run_blender_pipeline(
     blender_bin: str,
     job_dir: Path,
@@ -515,10 +569,13 @@ def _run_blender_pipeline(
         # Retain evidence without advertising an older color export after a retry.
         previous = job_dir / "logs" / f"iteration_{iteration - 1}"
         previous.mkdir(exist_ok=True)
-        for name in ("model.stl", "model.blend", "model.3mf", "model-color.3mf", "model-bambu-a1.3mf", "validation.json", "previews"):
+        for name in ("model.stl", "model.blend", A1_PROJECT_NAME, "validation.json", "previews"):
             artifact = job_dir / name
             if artifact.exists():
                 artifact.rename(previous / name)
+        rejected = job_dir / "logs" / "rejected_exports"
+        if rejected.is_dir():
+            rejected.rename(previous / rejected.name)
     t0 = time.monotonic()
     proc = run_subprocess(
         cmd,
@@ -533,17 +590,29 @@ def _run_blender_pipeline(
 
 
 def _trial_slice(config, job, validation, status, blockers):
-    if not config or not validation or status == "FAIL":
+    if not validation or status == "FAIL":
         return status
-    from bambu_preflight import run_config
-    result = run_config(job, config)
+    from bambu_preflight import check_project, run_config
+    result = check_project(job)
     result.pop("job_status", None)
     save_json(job / "logs" / "studio.json", result)
     validation["studio"] = result
-    if result["slice"] != "COMPLETED":
+    if result["slice"] == "UNVERIFIED":
         blockers.append("Studio preflight unverified: " + result["reason"])
+        status = "NEEDS_REVIEW"
+    if result.get("warnings"):
+        blockers.extend(result["warnings"])
+        status = "NEEDS_REVIEW"
+    if not config:
+        return status
+    custom = run_config(job, config)
+    custom.pop("job_status", None)
+    save_json(job / "logs" / "studio-custom.json", custom)
+    validation["studio_custom"] = custom
+    if custom["slice"] != "COMPLETED":
+        blockers.append("Custom STL preflight unverified: " + custom["reason"])
         return "NEEDS_REVIEW"
-    if result["effective_settings"] != "MATCH":
+    if custom["effective_settings"] != "MATCH":
         blockers.append("Studio output lacks the settings needed to verify the selected profile.")
         return "NEEDS_REVIEW"
     return status
@@ -581,7 +650,7 @@ def _write_report_md(
         f"- **Iterations Executed**: `{iterations_run}`",
         f"- **Total Wall Time**: `{elapsed_sec:.2f} s`",
         "",
-        "> **Manufacturing Disclaimer**: This output is **NOT production-approved** until reviewed in Bambu Studio (toolpaths, seams, PETG cooling/supports) and verified with a physical sample print where functionally critical. Use model-color.3mf for standard RGB or model-bambu-a1.3mf for A1 face paint when present. Confirm presets and filament choices. No AMS assignment.",
+        "> Open model-bambu-a1.3mf as a Bambu Studio project. Check toolpaths, supports and filament choices, and use a physical sample where fit or strength is critical.",
         "",
     ]
 
@@ -589,6 +658,8 @@ def _write_report_md(
     if plan.get("main"):
         lines += ["## Print palette", "", f"Estimated main colors: {plan['main']}",
                   f"Choice: {plan.get('choice') or 'unspecified'} · selected: {plan.get('selected')}", ""]
+    if final_status == "FAIL":
+        lines += ["> **Failed validation. Any mesh artifacts in this job are diagnostic evidence only.**", ""]
     if blockers:
         lines.append("## Blockers / Issues")
         lines.append("")
@@ -654,19 +725,19 @@ def _write_report_md(
             if ranked:
                 lines.append(f"- Approximate per-part orientation for {part['name']} (original axis pointing up, "
                              f"assembly and strength not considered): {ranked[0]}")
-        if validation.get("studio"):
-            lines.extend(["", "## Studio trial slice (single material STL, estimated only)",
-                          "", json.dumps(validation["studio"], ensure_ascii=False)])
+        for key, title in (("studio", "Bambu A1 project trial slice"),
+                           ("studio_custom", "Custom STL trial slice")):
+            if key in validation:
+                lines.extend(["", f"## {title}", "", json.dumps(validation[key], ensure_ascii=False)])
     lines.extend(["", "## Output Artifacts", ""])
     expected = [
         "specification.json",
+        "prompts/03_visual_recheck_iter1.md",
         "generate.py",
         "model.blend",
         "model.stl",
-        "model.3mf",
         "validation.json",
-        "model-color.3mf",
-        "model-bambu-a1.3mf",
+        A1_PROJECT_NAME,
         "previews/preview_front.png",
         "previews/preview_back.png",
         "previews/preview_left.png",
@@ -677,7 +748,7 @@ def _write_report_md(
     for rel in expected:
         p = job_dir / rel
         mark = f"present ({p.stat().st_size} B)" if p.is_file() else "not generated"
-        lines.append(f"- `{rel}`: {mark}")
+        lines.append(f"- [`{rel}`]({rel}) — {mark}" if p.is_file() else f"- `{rel}` — {mark}")
     lines.append("")
 
     (job_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
@@ -709,11 +780,12 @@ def _write_retro_md(
 
     if validation:
         det_fails = int(validation["summary"].get("deterministic_failures", 0))
-        skipped = any(c["id"] == "self_intersection" and c["status"] != "PASS"
-                      for c in validation.get("checks", []))
+        intersection = next((c for c in validation.get("checks", [])
+                             if c["id"] == "self_intersection"), {})
+        skipped = intersection.get("status") == "NOT_PERFORMED"
         if skipped:
-            issues.append("Kiểm tra tự giao chưa đạt hoặc vượt ngân sách tam giác.")
-            actions.append(("P1", f"`{source}`", "Giảm phân đoạn và kiểm tra vùng giao.",
+            issues.append("Kiểm tra tự giao vượt ngân sách tam giác.")
+            actions.append(("P1", f"`{source}`", "Giảm phân đoạn không ảnh hưởng các kích thước và tiết diện tới hạn.",
                             "Chạy lại kiểm tra tự giao trong ngưỡng gốc.", "safe-fix"))
         if not det_fails and not skipped and not validation["summary"].get("deterministic_needs_review"):
             went_well.append(
@@ -722,7 +794,7 @@ def _write_retro_md(
         for chk in validation.get("checks", []):
             cid = chk["id"]
             if chk["id"] == "export_roundtrip_consistency" and chk["status"] == "PASS":
-                went_well.append("Export STL & geometry-only 3MF round-trip khớp tọa độ milimét trong sai số cho phép.")
+                went_well.append("STL và project A1 đọc lại khớp lưới nguồn theo milimét.")
             elif cid == "cavity_sections" and chk["status"] != "PASS":
                 issues.append(f"Lát cắt lòng cần kiểm tra: {chk.get('details')}")
                 actions.append(("P1", f"`{job_dir / 'specification.json'}` (`cavity_sections`) và `{source}`",
@@ -730,12 +802,19 @@ def _write_retro_md(
                                 "Xác định lát cần sửa hoặc đo lại.", "safe-fix"))
             elif chk["category"] == "deterministic" and chk["status"] == "FAIL":
                 issues.append(f"Lỗi deterministic `{cid}`: {chk.get('details')}")
-                if cid == "watertight_manifold":
+                if cid in ("self_intersection", "coincident_triangles", "degenerate_faces", "disconnected_components"):
+                    actions.append(("P0", f"`{source}`", f"Xem dữ liệu đo của `{cid}` trong validation.json và sửa vùng lỗi.",
+                                    "Xác nhận lại topology bằng một job mới.", "safe-fix"))
+                elif cid == "export_roundtrip_consistency":
+                    actions.append(("P0", "`scripts/lib/export_artifacts.py`",
+                                    "Đối chiếu lỗi round-trip và log với lưới đã đánh giá.",
+                                    "Chỉ dùng bản xuất sau khi kiểm tra lại thành công.", "safe-fix"))
+                elif cid == "watertight_manifold":
                     actions.append(
                         (
                             "P0",
                             f"`{source}` + `scripts/lib/blender_common.py`",
-                            "Đảm bảo đóng kín mesh / kiểm tra Boolean `EXACT` và bổ sung helper assert manifold trước khi lưu.",
+                            "Xác định part theo số cạnh lỗi trong validation.json. Sửa đường ráp hoặc kiểm tra Boolean `EXACT`.",
                             "Ngăn mesh hở/non-manifold lọt qua bước tạo hình.",
                             "safe-fix",
                         )
@@ -772,27 +851,33 @@ def _write_retro_md(
                             "safe-fix",
                         )
                     )
-                elif cid in ("wall_thickness_raycast", "minimum_feature_size", "relief_vertical_features"):
-                    actions.append(
-                        (
-                            "P1",
-                            f"`{source}`",
-                            "Tăng độ dày thành/chi tiết mảnh lên >= 1.2mm (3 perimeters) cho đầu phun 0.4mm PETG.",
-                            "Tăng độ bền in PETG, tránh rỗng thành trong slicer.",
-                            "safe-fix",
-                        )
-                    )
+                elif cid == "wall_thickness_raycast":
+                    target = chk["threshold"]["warn_mm"]
+                    actions.append(("P1", f"`{source}`",
+                                    f"Xem các tia ngắn theo part, xác minh vách chịu lực; mục tiêu {target:g} mm.",
+                                    "Kiểm tra lại độ dày dễ tạo đường in bằng slicer.", "safe-fix"))
+                elif cid in ("minimum_feature_size", "relief_vertical_features"):
+                    target = chk["threshold"]["warn_mm"]
+                    actions.append(("P1", f"`{source}`",
+                                    f"Kiểm tra chi tiết mảnh với mục tiêu {target:g} mm của profile.",
+                                    "Đối chiếu các nét hoặc gờ nhỏ trong toolpath slicer.", "safe-fix"))
 
     studio = (validation or {}).get("studio")
     if studio and studio["slice"] == "COMPLETED":
-        went_well.append(f"Studio slice STL. Ước tính từng bàn in: {studio['estimates']}")
+        went_well.append(f"Studio đã slice project A1. Ước tính từng bàn in: {studio['estimates']}")
+        issues.extend(studio.get("warnings", []))
+    elif studio and studio["slice"] == "UNVERIFIED":
+        issues.append(f"Kiểm tra slice project A1 chưa đạt: {studio['reason']}")
+        actions.append(("P1", "`scripts/bambu_preflight.py` và `generate.py`",
+                        "Kiểm tra lỗi Studio, preset hoặc hình học bị nêu trong logs/studio.json.",
+                        "Chạy lại đúng project A1 với cùng thông số.", "safe-fix"))
     outline = (validation or {}).get("silhouette", {})
     if outline and outline.get("status") != "PASS":
         issues.append(f"Silhouette: {outline.get('details')}")
         actions.append(("P1", "generate.py", "Kiểm tra góc đối chiếu và band_delta trong validation.json.",
                         "So lại đường bao với cùng ảnh và kích thước mục tiêu.", "safe-fix"))
-    previews_count = len(list((job_dir / "previews").glob("preview_*.png")))
-    if previews_count == 6:
+    previews_present = {p.name for p in (job_dir / "previews").glob("preview_*.png") if p.stat().st_size}
+    if PREVIEW_NAMES <= previews_present:
         went_well.append(f"Đủ 6 góc Workbench. Tổng thời gian job `{elapsed_sec:.2f}s`.")
     if visual_review.get("performed") and visual_review.get("status") == "PASS":
         went_well.append(f"Visual recheck bằng agent `{visual_review.get('agent', agent_name)}` đạt PASS.")
@@ -812,16 +897,15 @@ def _write_retro_md(
         actions.append(("P1", f"`{job_dir / 'specification.json'}`", "Chốt print_palette với người dùng.",
                         "Giữ bảng màu đã chọn trước khi dựng.", "safe-fix"))
     if spec.get("draft_mode"):
+        missing_axes = missing_dimension_axes(spec)
         issues.append("Job còn ở chế độ DRAFT. Cần xác nhận kích thước và các giả định trước khi in.")
-        actions.append(
-            (
-                "P1",
-                f"`{job_dir / 'specification.json'}` (requested_dimensions_mm)",
-                "Bổ sung rõ `--width`/`--depth`/`--height` (mm) trước khi chốt file in.",
-                "Tránh in nhầm kích thước thực tế.",
-                "safe-fix",
-            )
-        )
+        if missing_axes:
+            flags = ", ".join(f"`--{axis}`" for axis in missing_axes)
+            what = f"Xác nhận kích thước còn thiếu ({flags}) theo mm và chạy lại trong job mới."
+        else:
+            what = "Đối chiếu kích thước đã khai báo và xác nhận các giả định đang giữ job ở DRAFT."
+        actions.append(("P1", f"`{job_dir / 'specification.json'}`", what,
+                        "Tránh in nhầm kích thước thực tế.", "safe-fix"))
 
     if not went_well:
         went_well.append(f"Job directory bất biến `{job_dir.name}` và logs được lưu đầy đủ để truy vết nguyên nhân.")
@@ -875,8 +959,7 @@ def _write_retro_md(
 
 
 def _require_dimensions(spec):
-    dims = spec.get("requested_dimensions_mm") or {}
-    if any(dims.get(axis) is None for axis in ("width", "depth", "height")):
+    if missing_dimension_axes(spec):
         spec["draft_mode"] = True
 
 
@@ -1032,9 +1115,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         if sibling.is_file():
             spec_path = sibling
     if spec_path:
-        spec = load_json(spec_path.resolve())
+        try:
+            spec = load_json(spec_path.resolve())
+            if not isinstance(spec, dict):
+                raise ValueError("specification must be a JSON object")
+            dims = requested_dimensions(spec).copy()
+            cli_dims = {"width": args.width, "depth": args.depth,
+                        "height": args.height if args.height is not None else args.thickness}
+            dims.update({axis: size for axis, size in cli_dims.items() if size is not None})
+            spec["requested_dimensions_mm"] = dims
+            _require_dimensions(spec)
+            for axis, limit_axis in zip(("width", "depth", "height"), "xyz"):
+                if dims.get(axis) is not None and dims[axis] > bv[limit_axis]:
+                    raise ValueError(f"Requested {axis} exceeds build volume ({bv[limit_axis]} mm)")
+        except (OSError, ValueError) as exc:
+            print(f"Invalid specification: {exc}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
         spec["job_id"] = job_id
-        _require_dimensions(spec)
         spec.setdefault("job_name", default_name)
         spec.setdefault("agent", agent.name)
         spec.setdefault("profile_id", profile.get("profile_id"))
@@ -1075,12 +1172,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     refs = input_paths or ([] if args.validate_only else previous_refs)
     same_refs = not input_paths or [p.resolve() for p in input_paths] == previous_refs
     choice = args.palette or (prior.get("choice") if same_refs else None)
+    if input_paths:
+        spec["reference_images"] = [inspect_image_metadata(path) for path in input_paths]
     try:
         decision = _palette_intake(refs, job_dir, blender_bin, prior, choice)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
-    spec.pop("silhouette", None)
+    if not same_refs:
+        spec.pop("silhouette", None)
     if args.silhouette_view:
         spec["silhouette"] = dict(reference=str(input_paths[0].resolve()), view=args.silhouette_view,
                                   minimum_iou=args.min_iou or 0.85)
@@ -1098,15 +1198,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"[INUT] status=NEEDS_REVIEW reason=palette job_dir={job_dir}")
         return EXIT_NEEDS_REVIEW
 
+    handoff_args = [
+        "./scripts/generate.sh", "--script", str(job_dir / "generate.py"),
+        "--spec", str(job_dir / "specification.json"), "--agent", "none",
+        "--profile", str(args.profile.resolve()), "--resolution", str(args.resolution),
+        "--name", default_name, "--output-dir", str(args.output_dir.resolve()),
+    ]
+    if args.no_visual_review:
+        handoff_args.append("--no-visual-review")
+    if args.studio_config:
+        handoff_args.extend(["--studio-config", str(args.studio_config.resolve())])
+    handoff_command = shlex.join(handoff_args)
+
     # ---- MODE 1: PLAN-ONLY ----
     if args.plan_only:
         mode = "plan_only"
         # Always write interactive prompt pack so any IDE agent can pick up the job
         (job_dir / "prompts" / "01_spec.md").write_text(_spec_prompt(job_dir, spec, input_paths), encoding="utf-8")
-        (job_dir / "prompts" / "02_generate_iter1.md").write_text(
-            _generate_prompt(job_dir, spec, input_paths, iteration=1), encoding="utf-8"
-        )
-
         if agent.mode != "none" and agent.installed and input_paths:
             ok, msg, spec = _run_agent_spec_stage(
                 agent, job_dir, spec, input_paths, model=args.model, custom_cmd=args.agent_cmd
@@ -1116,7 +1224,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 blockers.append(msg)
                 final_status = "NEEDS_REVIEW"
             else:
-                final_status = "NEEDS_REVIEW" if spec.get("draft_mode") else "PASS"
+                blockers.append("Spec prepared. Geometry and exports still require validation.")
+                final_status = "NEEDS_REVIEW"
         else:
             if agent.mode == "none":
                 blockers.append(
@@ -1127,6 +1236,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 blockers.append(f"Selected agent '{agent.name}' CLI is not installed; wrote metadata draft & prompt pack.")
             final_status = "NEEDS_REVIEW"
 
+        (job_dir / "prompts" / "02_generate_iter1.md").write_text(
+            _generate_prompt(job_dir, spec, refs, iteration=1, handoff_command=handoff_command,
+                             profile_path=args.profile.resolve()), encoding="utf-8"
+        )
         elapsed = round(time.monotonic() - t_start, 2)
         _write_report_md(
             job_dir, spec=spec, validation=None,
@@ -1208,10 +1321,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             "note": "Validation-only mode inspects mesh integrity, dimensions, and STL/3MF export consistency; image fidelity was not tested.",
         }
         if (input_paths or previous_refs) and validation:
-            previews = sorted((job_dir / "previews").glob("preview_*.png"))
-            if not args.no_visual_review and len(previews) == 6:
-                prompt = _visual_recheck_prompt(job_dir, input_paths or previous_refs, previews, validation, 1)
-                (job_dir / "prompts/03_visual_recheck_iter1.md").write_text(prompt, encoding="utf-8")
+            if not args.no_visual_review:
+                _save_visual_prompt(job_dir, input_paths or previous_refs, validation)
             if final_status == "PASS":
                 final_status = "NEEDS_REVIEW"
         final_status = _trial_slice(args.studio_config, job_dir, validation, final_status, blockers)
@@ -1267,12 +1378,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "note": "Visual review explicitly skipped via --no-visual-review; image fidelity NOT verified.",
                 }
             elif input_paths:
+                review_prompt = _save_visual_prompt(job_dir, input_paths, validation)
+                note = ("Visual review pending. See the review prompt in Output Artifacts."
+                        if review_prompt else "Visual review pending. A reference or preview image is unavailable.")
                 visual_review = {
                     "status": "NEEDS_REVIEW",
                     "agent": agent.name,
                     "performed": False,
                     "reference_images_inspected": False,
-                    "note": "Reference images supplied, but no active headless AI agent ran visual review.",
+                    "note": note,
                 }
             else:
                 visual_review = {
@@ -1313,13 +1427,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         mode = "interactive_handoff"
         (job_dir / "prompts" / "01_spec.md").write_text(_spec_prompt(job_dir, spec, input_paths), encoding="utf-8")
         (job_dir / "prompts" / "02_generate_iter1.md").write_text(
-            _generate_prompt(job_dir, spec, input_paths, iteration=1), encoding="utf-8"
+            _generate_prompt(job_dir, spec, refs, iteration=1, handoff_command=handoff_command,
+                             profile_path=args.profile.resolve()), encoding="utf-8"
         )
         blockers.append(
             f"Interactive/IDE handoff mode (`--agent none`): prompt files written to `{job_dir / 'prompts'}`. "
             f"Ask your AI coding agent (Claude Code, Antigravity, Cursor, Windsurf, Copilot, Codex, OpenCode, etc.) "
             f"to complete `{job_dir / 'specification.json'}` and write `{job_dir / 'generate.py'}`, then run: "
-            f"`./scripts/generate.sh --validate-only {job_dir}`."
+            f"`{handoff_command}`."
         )
         final_status = "NEEDS_REVIEW"
         elapsed = round(time.monotonic() - t_start, 2)
@@ -1358,13 +1473,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             feedback: Optional[str] = None
             final_status = "NEEDS_REVIEW"
             for it in range(1, args.max_iterations + 1):
+                visual_review = {
+                    "status": "NEEDS_REVIEW", "agent": agent.name, "performed": False,
+                    "reference_images_inspected": False,
+                    "note": "Visual review has not run on this iteration.",
+                }
                 if it > 1 and (job_dir / "generate.py").is_file():
                     archive = job_dir / "logs" / f"iteration_{it - 1}"
                     archive.mkdir(exist_ok=True)
                     shutil.copy2(job_dir / "generate.py", archive / "generate.py")
                 gen_ok, gen_msg = _run_agent_generate_stage(
                     agent, job_dir, spec, input_paths,
-                    model=args.model, custom_cmd=args.agent_cmd, iteration=it, feedback=feedback,
+                    model=args.model, custom_cmd=args.agent_cmd, iteration=it,
+                    profile_path=args.profile.resolve(), feedback=feedback,
                 )
                 if not gen_ok:
                     blockers.append(gen_msg)
@@ -1391,13 +1512,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                         final_status = "FAIL"
                     continue
 
-                if validation["overall_status"] == "FAIL":
-                    failed_checks = [c for c in validation["checks"] if c["status"] == "FAIL"]
-                    feedback = "Deterministic validation failures to fix in generate.py:\n" + json.dumps(failed_checks, indent=2)
-                    if it == args.max_iterations:
-                        blockers.append("Deterministic validation still failing after max iterations.")
-                        final_status = "FAIL"
+                repair_feedback = _validation_repair_feedback(job_dir, validation)
+                if repair_feedback and it < args.max_iterations:
+                    feedback = repair_feedback
+                    iterations_log.append({"iteration": it, "action": "validation_repair",
+                                           "status": validation["overall_status"]})
                     continue
+                if validation["overall_status"] == "FAIL":
+                    blockers.append("Deterministic validation still failing after max iterations.")
+                    final_status = "FAIL"
+                    break
 
                 outline = validation.get("silhouette", {})
                 if outline.get("status") == "WARN" and it < args.max_iterations and not args.no_visual_review:

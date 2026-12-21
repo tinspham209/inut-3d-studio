@@ -5,13 +5,22 @@ Copy-paste các prompt dưới đây trực tiếp vào bất kỳ AI coding age
 > **Quick Checklist trước khi chạy**
 > 1. Bỏ ảnh tham khảo (`.png`, `.jpg`, `.svg`) vào thư mục `input/` (hoặc đính kèm ảnh trực tiếp trong chat).
 > 2. Chọn prompt phù hợp bên dưới và thay đổi đường dẫn ảnh + kích thước (mm).
-> 3. Sau khi có `model.stl` / `model.3mf`, luôn mở lại bằng **Bambu Studio** để kiểm tra toolpath, support, seam và in thử mẫu vật lý nếu cần lắp ghép.
+> 3. Sau khi có `model-bambu-a1.3mf`, luôn mở lại bằng **Bambu Studio** để kiểm tra toolpath, support, seam và in thử mẫu vật lý nếu cần lắp ghép.
 
 ### Chốt màu ngay khi nhận ảnh
 
 Nếu ảnh còn hơn 4 màu chính sau khi gộp sắc độ gần nhau, hãy hỏi trước khi dựng. Ví dụ với Cầu Rồng, “Để giảm số lần đổi nhựa, mình đề xuất giữ xanh dương #0044CC, vàng #FFDD00, trắng #FFFFFF và đen #111111. Cam nhập vào vàng, xám nhập vào đen. Nền cờ đỏ có thể mất tương phản với sao vàng. Bạn muốn giữ 4 màu này, giữ toàn bộ màu gốc hay chọn 4 màu khác?”
 
-Chờ câu trả lời. Ghi lựa chọn vào `print_palette`. CLI nhận `--palette four`, `--palette original` hoặc bốn mã HEX phân cách bằng dấu phẩy. Khi có nhiều màu, mở `model-bambu-a1.3mf` dưới dạng dự án hoặc nhập `model-color.3mf` để ghép màu thủ công. Kiểm tra lại vật liệu và preset.
+Chờ câu trả lời. Ghi lựa chọn vào `print_palette`. CLI nhận `--palette four`, `--palette original` hoặc bốn mã HEX phân cách bằng dấu phẩy. Mở `model-bambu-a1.3mf` dưới dạng dự án để giữ màu theo mặt và thông số A1. Kiểm tra vật liệu và toolpath trước khi in.
+
+<a id="workflow-cho-job-in-moi-va-vong-sua"></a>
+
+## Workflow cho job in mới và vòng sửa
+
+1. Ghi kích thước bao và các kích thước lắp ghép theo mm. Phân biệt số đã đo, số suy luận và số còn thiếu. Với lòng kín có tiết diện tới hạn, khai báo `cavity_sections` theo [hướng dẫn kiểm tra lưới](.agents/skills/mesh-printability-validation/SKILL.md).
+2. Chạy source bằng `./scripts/generate.sh --script <generate.py> --spec <specification.json> --agent none`. Dùng `job_dir` in ra trong terminal để mở kết quả của lần chạy mới. Chế độ `--validate-only` dùng để kiểm tra snapshot đã lưu.
+3. Đọc `validation.json` của lần chạy mới. Xử lý lỗi kích thước, mặt hở, mặt trùng, tự giao và round-trip theo part bị ảnh hưởng. Giữ kích thước và mặt lắp đã chốt khi sửa source. Với cảnh báo độ dày hoặc hướng in, đối chiếu số đo ước lượng với tiết diện và toolpath trong slicer. Xem hướng xử lý theo từng check trong [skill validation](.agents/skills/mesh-printability-validation/SKILL.md).
+4. Đọc `logs/studio.json` để kiểm tra Studio dùng đúng thiết lập và màu của project khi slice. Nếu có ảnh gốc, mở prompt đối chiếu trong `prompts/03_visual_recheck_iter1.md` và xem đủ sáu góc. Ghi kết quả đối chiếu, trạng thái mesh và các phép thử còn thiếu vào báo cáo. Kết thúc bằng `retro.md`.
 
 ---
 
@@ -30,8 +39,8 @@ Thông số:
 Quy trình bắt buộc:
 1. Tạo thư mục job mới trong output/ (không ghi đè job cũ) và ghi specification.json (nêu rõ visible vs hidden geometry, observed vs inferred, assumptions, uncertainties).
 2. Viết generate.py theo chuẩn hệ mm của repo (`setup_mm_scene()`, resting on Z=0, applied transforms).
-3. Chạy `./scripts/generate.sh --script <job_dir>/generate.py --spec <job_dir>/specification.json --no-visual-review` để Blender tạo model.blend, model.stl, model.3mf, validation.json và 6 ảnh preview.
-4. Tự mở 6 ảnh trong `<job_dir>/previews/` so với ảnh gốc `input/ref.png`. Nếu sai tỷ lệ, thiếu chi tiết hoặc lỗi mesh thì sửa `generate.py` (không sửa tay STL/3MF) và chạy lại (tối đa 3 vòng).
+3. Chạy `./scripts/generate.sh --script <job_dir>/generate.py --spec <job_dir>/specification.json --agent none input/ref.png` để Blender tạo job kết quả mới.
+4. Trong job kết quả, đọc validation.json và mở sáu ảnh preview so với ảnh gốc. Sửa generate.py nếu phát hiện lỗi và chạy lại theo giới hạn vòng sửa của repo.
 5. Báo cáo kết quả trung thực (PASS / NEEDS_REVIEW / FAIL), kích thước thực đo (mm), các kiểm tra deterministic vs approximate và lưu ý khi đưa vào Bambu Studio.
 6. Tự động chạy skill `retro` (`.agents/skills/retro/SKILL.md`), cập nhật `<job_dir>/retro.md` và trả về đủ 3 mục: **Làm tốt**, **Chưa tốt / Vướng**, **Action: Sửa gì ở đâu trong source hiện tại**.
 ```
@@ -124,7 +133,7 @@ Yêu cầu:
 
 ```text
 Đọc AGENTS.md và các skill liên quan trong .agents/skills/.
-Tạo mô hình tách thành nhiều object riêng biệt để xuất file `model.3mf` (geometry-only, nhiều `<object>`):
+Tạo mô hình tách thành nhiều object riêng biệt để xuất chung trong `model-bambu-a1.3mf`:
 
 Thông số:
 - Tên job: multipart_badge
@@ -134,7 +143,7 @@ Thông số:
 Yêu cầu:
 - Khai báo `"multi_part": true` và danh sách `parts` trong `specification.json`.
 - Gán material khác màu cho từng part để dễ nhìn trong ảnh Workbench preview.
-- Chạy pipeline Blender và xác nhận `model.3mf` có đúng số `<object>` và `<build><item>`, không piercing overlap.
+- Chạy pipeline Blender, xác nhận số part trong project A1, bố trí trên bàn và kết quả kiểm tra giao nhau. Đọc log Studio để kiểm tra slice và màu được dùng.
 ```
 
 ---
@@ -158,7 +167,7 @@ Chỉnh sửa trực tiếp trong `generate.py` (tuyệt đối không sửa tay
 - <Yêu cầu sửa 2, ví dụ: bo tròn cạnh trên 0.8mm>
 - <Yêu cầu sửa 3, ví dụ: tăng đường kính lỗ từ 4.0mm lên 4.5mm>
 
-Sau khi sửa, chạy lại `./scripts/generate.sh --script <path_to_generate.py> --spec <path_to_spec.json> --no-visual-review` để tạo job mới (không ghi đè job cũ), mở lại 6 ảnh preview xác nhận thay đổi và báo cáo kết quả.
+Sau khi sửa source trong thư mục làm việc mới, chạy `./scripts/generate.sh --script <path_to_generate.py> --spec <path_to_spec.json> --agent none`. Đọc validation.json và sáu preview trong job CLI vừa tạo.
 ```
 
 ---
@@ -173,7 +182,7 @@ Bước 1 — Chạy lệnh tạo job + prompt pack:
 Bước 2 — Dán prompt ngắn này vào bất kỳ AI coding agent nào:
 ```text
 Đọc và thực hiện theo `output/<job_id>/prompts/01_spec.md` và `output/<job_id>/prompts/02_generate_iter1.md`.
-Sau khi viết xong `specification.json` và `generate.py`, chạy `./scripts/generate.sh --validate-only output/<job_id>`, mở 6 ảnh preview kiểm tra so với ảnh gốc và sửa `generate.py` tối đa 3 vòng nếu cần.
+Sau khi viết xong `specification.json` và `generate.py`, chạy lệnh `--script` trong prompt sinh bởi CLI. Đọc `validation.json` và prompt visual review trong job kết quả. Xem đủ sáu góc và sửa source theo giới hạn vòng sửa của repo.
 Cuối cùng chạy skill `retro` (`.agents/skills/retro/SKILL.md`) để xuất 3 mục: Làm tốt, Chưa tốt / Vướng, Action: Sửa gì ở đâu trong source hiện tại.
 ```
 

@@ -68,7 +68,7 @@ class ReferenceTests(unittest.TestCase):
             "create_cone(bm, cap_ends=True, segments=32, radius1=0.5, radius2=0.5, depth=1.0)"))
     else:
         assert "band_delta" in prompt_file.read_text()
-''').replace("visual_review_iter1.json", "visual_review_iter2.json"))
+'''))
             result = subprocess.run([str(ROOT / "scripts/generate.sh"), str(ref), "--agent", "custom",
                                      "--agent-cmd", f"{sys.executable} {mock}", "--width", "30",
                                      "--depth", "30", "--height", "10", "--resolution", "160",
@@ -82,5 +82,5 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(first["silhouette"]["status"], "WARN")
             self.assertEqual(final["silhouette"]["status"], "PASS")
             self.assertEqual(final["visual_review"]["status"], "PASS")
-            self.assertEqual(final["studio"]["slice"], "UNVERIFIED")
+            self.assertEqual(final["studio_custom"]["slice"], "UNVERIFIED")
             self.assertEqual(final["job_status"], "NEEDS_REVIEW")

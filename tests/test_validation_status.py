@@ -90,3 +90,48 @@ bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
             self.assertEqual(measured[1]["dimensions_xy_mm"], [12, 12])
             self.assertNotIn("dimensions_xy_mm", measured[3])
             self.assertIn("12.0 × 12.0 mm", (job / "report.md").read_text())
+
+    def test_reversed_coincident_faces_are_located_in_world_mm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "overlaid.py"
+            script.write_text("""
+import bpy
+from lib.blender_common import setup_mm_scene
+scene = setup_mm_scene()
+mesh = bpy.data.meshes.new("Overlaid")
+# The shared vertex indices made this pair invisible to the piercing check.
+mesh.from_pydata([(0, 0, 0), (10, 0, 0), (0, 10, 0)], [], [(0, 1, 2), (0, 2, 1)])
+part = bpy.data.objects.new("Overlaid", mesh)
+scene.collection.objects.link(part)
+part.location.x = 2
+""")
+            proc = subprocess.run([str(ROOT / "scripts/generate.sh"), "--script", str(script),
+                                   "--agent", "none", "--output-dir", tmp], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            job = Path(proc.stdout.split("job_dir=")[-1].strip())
+            validation = json.loads((job / "validation.json").read_text())
+            checks = {check["id"]: check for check in validation["checks"]}
+            self.assertEqual(checks["coincident_triangles"]["status"], "FAIL")
+            measured = checks["coincident_triangles"]["measured"]["Overlaid"]
+            self.assertEqual(measured["opposite_winding_faces"], 1)
+            self.assertEqual(measured["samples"][0]["face_indices"], [0, 1])
+            self.assertIn([2, 0, 0], measured["samples"][0]["vertices_xyz_mm"])
+
+    def test_script_handoff_preserves_dimension_targets_and_links_review_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cube = ROOT / "tests/fixtures/bench_01_calibration_cube.py"
+            svg = ROOT / "tests/fixtures/keychain_emblem.svg"
+            spec = Path(tmp) / "spec.json"
+            spec.write_text(json.dumps({"requested_dimensions_mm": {"depth": 20, "height": 20}}))
+            proc = subprocess.run([str(ROOT / "scripts/generate.sh"), "--script", str(cube), str(svg),
+                                   "--spec", str(spec), "--width", "20", "--agent", "none", "--output-dir", tmp],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            job = Path(proc.stdout.split("job_dir=")[-1].strip())
+            result = json.loads((job / "specification.json").read_text())
+            self.assertEqual(result["requested_dimensions_mm"], {"width": 20, "depth": 20, "height": 20})
+            self.assertFalse(result.get("draft_mode"))
+            prompt = (job / "prompts/03_visual_recheck_iter1.md").read_text()
+            self.assertIn(svg.name, prompt)
+            for view in ("front", "back", "left", "right", "top", "perspective"):
+                self.assertIn(f"preview_{view}.png", prompt)

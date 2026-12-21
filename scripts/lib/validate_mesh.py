@@ -17,64 +17,26 @@ import bpy
 from mathutils import Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
 
-from lib.blender_common import get_mm_scale_factor, get_printable_mesh_objects
+from lib.blender_common import evaluated_tri_bmesh_mm, get_mm_scale_factor, get_printable_mesh_objects
 from lib.cavity_sections import validate_cavity_sections
+from lib.common import DIMENSION_AXES, requested_dimensions
 
 
 def _tri_intersects_tri_exact(
     a0: Vector, a1: Vector, a2: Vector, b0: Vector, b1: Vector, b2: Vector, eps: float = 1e-6
 ) -> bool:
     """Exact segment-piercing check between two non-adjacent 3D triangles."""
-    # Check if any edge of triangle A pierces triangle B or vice versa
-    a_edges = ((a0, a1), (a1, a2), (a2, a0))
-    b_edges = ((b0, b1), (b1, b2), (b2, b0))
-
-    for p0, p1 in a_edges:
-        hit = geometry.intersect_line_tri(p0, p1, b0, b1, b2, clip=True)
-        if hit is not None:
-            seg = p1 - p0
-            seg_len2 = seg.length_squared
-            if seg_len2 > eps * eps:
-                t = (hit - p0).dot(seg) / seg_len2
-                if eps < t < 1.0 - eps:
+    for source, target in (((a0, a1, a2), (b0, b1, b2)), ((b0, b1, b2), (a0, a1, a2))):
+        for p0, p1 in zip(source, source[1:] + source[:1]):
+            segment = p1 - p0
+            if segment.length_squared <= eps * eps:
+                continue
+            hit = geometry.intersect_ray_tri(*target, segment, p0, True)
+            if hit is not None:
+                fraction = (hit - p0).dot(segment) / segment.length_squared
+                if eps < fraction < 1.0 - eps:
                     return True
-
-    for p0, p1 in b_edges:
-        hit = geometry.intersect_line_tri(p0, p1, a0, a1, a2, clip=True)
-        if hit is not None:
-            seg = p1 - p0
-            seg_len2 = seg.length_squared
-            if seg_len2 > eps * eps:
-                t = (hit - p0).dot(seg) / seg_len2
-                if eps < t < 1.0 - eps:
-                    return True
-
     return False
-
-
-def _build_evaluated_tri_bmesh_mm(
-    obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph, mm_factor: float
-) -> bmesh.types.BMesh:
-    """Build a triangulated BMesh in world millimeter coordinates from evaluated depsgraph."""
-    eval_obj = obj.evaluated_get(depsgraph)
-    mesh = eval_obj.to_mesh()
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(mesh)
-    finally:
-        eval_obj.to_mesh_clear()
-
-    mat = eval_obj.matrix_world
-    for v in bm.verts:
-        v.co = (mat @ v.co) * mm_factor
-
-    bmesh.ops.triangulate(bm, faces=bm.faces)
-    bm.verts.ensure_lookup_table()
-    bm.edges.ensure_lookup_table()
-    bm.faces.index_update()
-    bm.faces.ensure_lookup_table()
-    bm.normal_update()
-    return bm
 
 
 def _count_connected_components(bm: bmesh.types.BMesh) -> int:
@@ -127,17 +89,19 @@ def _count_duplicate_vertices(bm: bmesh.types.BMesh, eps: float) -> int:
 
 def _check_self_intersections(
     bm: bmesh.types.BMesh, bvh: BVHTree, max_tris: int
-) -> Tuple[str, int, str]:
-    """Return (category, intersecting_pair_count, note)."""
+) -> Tuple[str, int, str, list]:
+    """Count segment crossings and retain a few locations for repair."""
     n_faces = len(bm.faces)
     if n_faces > max_tris:
         return (
             "not_performed",
             0,
-            f"Skipped exact self-intersection check because triangle count ({n_faces}) exceeds limit ({max_tris}).",
+            f"Skipped self-intersection check because triangle count ({n_faces}) exceeds limit ({max_tris}).",
+            [],
         )
     overlaps = bvh.overlap(bvh)
     intersecting = 0
+    samples = []
     checked_pairs: Set[Tuple[int, int]] = set()
     for i, j in overlaps:
         if i >= j:
@@ -162,7 +126,38 @@ def _check_self_intersections(
             fj.verts[2].co,
         ):
             intersecting += 1
-    return ("deterministic", intersecting, "Exact BVH + triangle-piercing test across all non-adjacent triangle pairs.")
+            if len(samples) < 10:
+                samples.append({
+                    "face_indices": [i, j],
+                    "centers_xyz_mm": [list(face.calc_center_median()) for face in (fi, fj)],
+                })
+    return ("deterministic", intersecting,
+            "Checked non-adjacent BVH candidates for edge-to-triangle piercing.", samples)
+
+
+def _coincident_triangles(bm: bmesh.types.BMesh) -> Dict[str, Any]:
+    """Find triangles covering exactly the same evaluated world-mm points."""
+    first_faces = {}
+    samples = []
+    duplicates = 0
+    opposite_winding = 0
+    for face in bm.faces:
+        points = tuple(tuple(vertex.co) for vertex in face.verts)
+        ordered = tuple(sorted(points))
+        first = first_faces.get(ordered)
+        if first is None:
+            first_faces[ordered] = (face.index, points)
+            continue
+        first_index, first_points = first
+        opposite = points not in (first_points, first_points[1:] + first_points[:1],
+                                  first_points[2:] + first_points[:2])
+        duplicates += 1
+        opposite_winding += opposite
+        if len(samples) < 10:
+            samples.append({"face_indices": [first_index, face.index],
+                            "vertices_xyz_mm": points, "opposite_winding": opposite})
+    return {"duplicate_faces": duplicates, "opposite_winding_faces": opposite_winding,
+            "samples": samples}
 
 
 def _estimate_wall_thickness_raycast(
@@ -355,7 +350,7 @@ def validate_scene(
 
     try:
         for obj in objs:
-            bm = _build_evaluated_tri_bmesh_mm(obj, depsgraph, mm_factor)
+            bm = evaluated_tri_bmesh_mm(obj.evaluated_get(depsgraph), mm_factor)
             bmeshes[obj.name] = bm
             bvhs[obj.name] = BVHTree.FromBMesh(bm, epsilon=0.0)
             if len(bm.verts) > 0:
@@ -384,9 +379,11 @@ def validate_scene(
         degenerate_faces_total = 0
         degenerate_edges_total = 0
         duplicate_verts_total = 0
+        coincident_faces = {}
         self_intersections_total = 0
         self_int_category = "deterministic"
         self_int_notes: List[str] = []
+        self_int_samples = {}
         disconnected_issues = []
 
         relief_samples = {}
@@ -454,14 +451,20 @@ def validate_scene(
             dup_v = _count_duplicate_vertices(bm, float(tol["duplicate_vertex_epsilon_mm"]))
             duplicate_verts_total += dup_v
 
+            coincident = _coincident_triangles(bm)
+            if coincident["duplicate_faces"]:
+                coincident_faces[obj.name] = coincident
+
             # Self-intersections
-            si_cat, si_cnt, si_note = _check_self_intersections(
+            si_cat, si_cnt, si_note, si_samples = _check_self_intersections(
                 bm, bvh, int(limits["max_triangles_exact_self_intersection"])
             )
             if si_cat != "deterministic":
                 self_int_category = si_cat
             self_intersections_total += si_cnt
             self_int_notes.append(f"{obj.name}: {si_note}")
+            if si_samples:
+                self_int_samples[obj.name] = si_samples
 
             # Connected components
             comp_cnt = _count_connected_components(bm)
@@ -525,18 +528,22 @@ def validate_scene(
             )
 
         # ---- Check 1: Physical dimensions (deterministic) ----
-        req_dims = (specification or {}).get("requested_dimensions_mm") or {}
         dim_errors = []
-        axis_map = [("width", 0), ("depth", 1), ("height", 2)]
+        try:
+            req_dims = requested_dimensions(specification or {})
+        except ValueError as exc:
+            req_dims = {}
+            dim_errors.append(str(exc))
+        axis_map = enumerate(DIMENSION_AXES)
         checked_axes = {}
-        for key, ax in axis_map:
+        for ax, key in axis_map:
             target = req_dims.get(key)
             if target is not None:
                 target_f = float(target)
-                actual_f = overall_dims[ax]
+                actual_f = g_max[ax] - g_min[ax]
                 allowed = max(float(tol["dimension_tolerance_mm"]), target_f * float(tol["dimension_tolerance_ratio"]))
                 diff = abs(actual_f - target_f)
-                checked_axes[key] = {"target_mm": target_f, "actual_mm": actual_f, "diff_mm": round(diff, 4), "tolerance_mm": round(allowed, 4)}
+                checked_axes[key] = {"target_mm": target_f, "actual_mm": round(actual_f, 4), "diff_mm": round(diff, 4), "tolerance_mm": round(allowed, 4)}
                 if diff > allowed:
                     dim_errors.append(f"{key}: actual {actual_f}mm vs target {target_f}mm (diff {diff:.3f}mm > {allowed:.3f}mm)")
         if dim_errors:
@@ -546,7 +553,7 @@ def validate_scene(
             dim_status = "PASS"
             dim_detail = "All requested physical dimensions match evaluated world millimeter bounds within tolerance."
         else:
-            dim_status = "NEEDS_REVIEW" if (specification or {}).get("draft_mode") else "PASS"
+            dim_status = "NEEDS_REVIEW"
             dim_detail = "No explicit target dimensions provided; measured evaluated world millimeter bounds recorded."
         checks.append(
             {
@@ -567,7 +574,7 @@ def validate_scene(
                 checks.append(cavity_check)
 
         # ---- Check 2: Build volume (deterministic) ----
-        fits_bv = overall_dims[0] <= bv["x"] and overall_dims[1] <= bv["y"] and overall_dims[2] <= bv["z"]
+        fits_bv = all(g_max[i] - g_min[i] <= bv[axis] for i, axis in enumerate("xyz"))
         checks.append(
             {
                 "id": "build_volume",
@@ -674,6 +681,15 @@ def validate_scene(
             }
         )
 
+        checks.append({
+            "id": "coincident_triangles", "category": "deterministic", "guarantee": True,
+            "status": "FAIL" if coincident_faces else "PASS",
+            "measured": coincident_faces,
+            "threshold": "0 coincident triangles per printable object",
+            "details": "Coincident faces found. See affected objects, face indices and vertices in world mm."
+            if coincident_faces else "No coincident triangles within any printable object.",
+        })
+
         # ---- Check 8: Self-intersection (deterministic when within triangle budget) ----
         if self_intersections_total or self_int_category == "deterministic":
             self_int_category = "deterministic"
@@ -688,7 +704,7 @@ def validate_scene(
                 "category": self_int_category,
                 "guarantee": si_guar,
                 "status": si_status,
-                "measured": {"self_intersecting_triangle_pairs": self_intersections_total},
+                "measured": {"self_intersecting_triangle_pairs": self_intersections_total, "samples": self_int_samples},
                 "threshold": {"max_pairs": 0, "max_triangles_exact": limits["max_triangles_exact_self_intersection"]},
                 "details": "; ".join(self_int_notes),
             }
@@ -720,7 +736,7 @@ def validate_scene(
                     # Verify whether triangles actually pierce vs merely touch on a shared plane
                     bm1, bm2 = bmeshes[o1.name], bmeshes[o2.name]
                     piercing = 0
-                    for fi_idx, fj_idx in pairs[:500]:
+                    for fi_idx, fj_idx in pairs:
                         f1 = bm1.faces[fi_idx]
                         f2 = bm2.faces[fj_idx]
                         if _tri_intersects_tri_exact(

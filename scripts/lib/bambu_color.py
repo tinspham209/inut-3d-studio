@@ -1,19 +1,21 @@
-"""A1 0.4 mm face-paint project for color review, with no G-code or AMS assignment."""
+"""Write and verify a single A1 0.4 mm project with per-face paint."""
 import json
 from uuid import NAMESPACE_URL, uuid5
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from .threemf import CONTENT_TYPES_XML, NS_3MF_CORE, RELS_XML, _fmt_coord, validate_colors
+from .studio import A1_BED, A1_FILAMENT, A1_MACHINE, A1_PROCESS, A1_SETTINGS_ENTRY, installed_a1_presets
 
 VERSION = "02.08.02.61"
 PRODUCTION = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 TARGET = "/3D/Objects/parts.model"
 IDENTITY = "1 0 0 0 1 0 0 0 1 "
 PLACEMENT = IDENTITY + "128 128 0"
-SETTINGS = "Metadata/project_settings.config"
+SETTINGS = A1_SETTINGS_ENTRY
 ARRAYS = ("filament_type", "filament_ids", "filament_settings_id", "filament_diameter",
-          "filament_is_support", "filament_soluble")
+          "filament_is_support", "filament_soluble", "filament_map",
+          "nozzle_temperature", "textured_plate_temp")
 
 
 def paint(index):
@@ -28,9 +30,18 @@ def check_settings(settings):
     n = len(settings["filament_colour"])
     if not n or settings.get("nozzle_diameter") != ["0.4"]:
         raise ValueError("Expected an A1 0.4 mm color project")
+    if settings.get("post_process") not in (None, "", [], [""]):
+        raise ValueError("Project post-processing must be disabled.")
     for key in ARRAYS:
         if not isinstance(settings.get(key), list) or len(settings[key]) != n:
             raise ValueError(f"{key} must have one entry per color")
+    expected = {"printer_model": "Bambu Lab A1", "printer_variant": "0.4",
+                "printer_settings_id": A1_MACHINE, "print_settings_id": A1_PROCESS,
+                "curr_bed_type": A1_BED, "layer_height": "0.2", "filament_type": ["PETG"] * n,
+                "filament_settings_id": [A1_FILAMENT] * n, "filament_map": ["1"] * n}
+    for key, value in expected.items():
+        if settings.get(key) != value:
+            raise ValueError(f"A1 project has unexpected {key}")
 
 
 def _model():
@@ -43,16 +54,38 @@ def _meta(node, **pairs):
         ET.SubElement(node, "metadata", key=key, value=str(value))
 
 
-def write_project(path, objects, palette, title):
+def project_settings(palette):
     n = len(palette)
-    settings = dict(version=VERSION, printer_model="Bambu Lab A1", printer_variant="0.4",
-                    printer_settings_id="Bambu Lab A1 0.4 nozzle", printer_technology="FFF",
-                    print_settings_id="0.20mm Standard @BBL A1", nozzle_diameter=["0.4"],
+    # Stock defaults also allow generation on a Blender-only machine.
+    settings = {"nozzle_temperature": ["255"] * n, "nozzle_temperature_initial_layer": ["255"] * n,
+                "textured_plate_temp": ["80"] * n, "textured_plate_temp_initial_layer": ["80"] * n}
+    presets = installed_a1_presets()
+    if presets:
+        excluded = {"name", "type", "from", "setting_id", "description", "compatible_printers",
+                    "compatible_prints", "post_process"}
+        machine, process, filament = presets
+        if (machine.get("printer_model") != "Bambu Lab A1" or machine.get("nozzle_diameter") != ["0.4"]
+                or process.get("layer_height") != "0.2" or filament.get("filament_type") != ["PETG"]
+                or any(p.get("post_process") not in (None, "", [], [""]) for p in presets)):
+            raise ValueError("Installed stock presets differ from the A1 0.4 mm / 0.20 mm / PETG baseline.")
+        for preset in (machine, process):
+            settings.update({key: value for key, value in preset.items() if key not in excluded})
+        settings.update({key: value * n if isinstance(value, list) and len(value) == 1 else value
+                         for key, value in filament.items() if key not in excluded})
+    settings.update(version=VERSION, printer_model="Bambu Lab A1", printer_variant="0.4",
+                    printer_settings_id=A1_MACHINE, printer_technology="FFF", print_settings_id=A1_PROCESS,
+                    layer_height="0.2", curr_bed_type=A1_BED, nozzle_diameter=["0.4"],
                     printable_area=["0x0", "256x0", "256x256", "0x256"], printable_height="256",
-                    filament_colour=list(palette), filament_type=["PETG"]*n, filament_ids=["GFG99"]*n,
-                    filament_settings_id=["Generic PETG @BBL A1"]*n, filament_diameter=["1.75"]*n,
-                    filament_is_support=["0"]*n, filament_soluble=["0"]*n)
+                    filament_colour=list(palette), filament_type=["PETG"] * n, filament_ids=["GFG99"] * n,
+                    filament_settings_id=[A1_FILAMENT] * n, filament_diameter=["1.75"] * n,
+                    filament_is_support=["0"] * n, filament_soluble=["0"] * n,
+                    filament_map=["1"] * n, post_process=[])
     check_settings(settings)
+    return settings
+
+
+def write_project(path, objects, palette, title):
+    settings = project_settings(palette)
 
     def uid(label):
         return str(uuid5(NAMESPACE_URL, f"inut:{title}:{label}"))
@@ -61,7 +94,7 @@ def write_project(path, objects, palette, title):
     # Compatibility tag selects the project reader, which reads the nozzle and palette.
     for key, value in [("Application", "BambuStudio-" + VERSION), ("BambuStudio:3mfVersion", "1"),
                        ("Title", title), ("Designer", "INUT 3D Studio"),
-                       ("Description", "Generated by INUT with Blender for color review.")]:
+                       ("Description", "Generated by INUT with Blender for Bambu Lab A1.")]:
         ET.SubElement(root, "metadata", name=key).text = value
     parent = str(len(objects) + 1)
     assembly = ET.SubElement(ET.SubElement(root, "resources"), "object",
@@ -107,22 +140,33 @@ def write_project(path, objects, palette, title):
         archive.writestr(SETTINGS, json.dumps(settings, indent=2))
         for name, node in [("3D/3dmodel.model", root), (TARGET[1:], body), ("Metadata/model_settings.config", config)]:
             archive.writestr(name, ET.tostring(node, encoding="utf-8", xml_declaration=True))
+    return settings
 
 
-def verify_project(path, objects, palette):
+def verify_project(path, objects, palette, *, expected_settings=None):
     """Check the emitted assembly and the paint, position and indices of every face."""
     with ZipFile(path) as archive:
         settings = json.loads(archive.read(SETTINGS))
         check_settings(settings)
+        if expected_settings is not None and settings != expected_settings:
+            raise ValueError("A1 project settings changed on round-trip.")
         root = ET.fromstring(archive.read("3D/3dmodel.model"))
         body = ET.fromstring(archive.read(TARGET[1:]))
-    parts = body.findall(".//{*}object")
-    links = root.findall(".//{*}component")
+    assembly = root.find("./{*}resources/{*}object")
+    items = root.findall("./{*}build/{*}item")
+    if root.get("unit") != "millimeter" or body.get("unit") != "millimeter":
+        raise ValueError("A1 project units changed")
+    if (assembly is None or len(items) != 1 or items[0].get("objectid") != assembly.get("id")
+            or items[0].get("printable") != "1" or items[0].get("transform") != PLACEMENT):
+        raise ValueError("A1 build placement changed")
+    parts = body.findall("./{*}resources/{*}object")
+    links = assembly.findall("./{*}components/{*}component")
     if settings["filament_colour"] != list(palette) or len(parts) != len(objects) or len(links) != len(parts):
         raise ValueError("A1 palette or part count changed")
     count = 0
     for source, part, link in zip(objects, parts, links):
-        if link.get("objectid") != part.get("id") or link.get(f"{{{PRODUCTION}}}path") != TARGET:
+        if (link.get("objectid") != part.get("id") or link.get(f"{{{PRODUCTION}}}path") != TARGET
+                or link.get("transform") != IDENTITY + "0 0 0"):
             raise ValueError("Invalid A1 part reference")
         verts = [tuple(v.get(k) for k in "xyz") for v in part.findall(".//{*}vertex")]
         if verts != [tuple(map(_fmt_coord, v)) for v in source["vertices"]]:
@@ -135,4 +179,7 @@ def verify_project(path, objects, palette):
                     or t.get("paint_color") != paint(slot)):
                 raise ValueError("A1 triangle or paint changed")
             count += 1
-    return {"path": str(path), "colored_triangles": count, "palette": list(palette)}
+    return {"path": str(path), "unit": "millimeter", "object_count": len(parts),
+            "colored_triangles": count, "palette": list(palette),
+            "machine": settings["printer_settings_id"], "process": settings["print_settings_id"],
+            "filament": settings["filament_settings_id"], "bed": settings["curr_bed_type"]}

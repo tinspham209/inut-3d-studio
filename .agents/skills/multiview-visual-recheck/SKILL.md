@@ -13,7 +13,7 @@ Use automatically after headless Blender builds `model.blend`, validates geometr
 ## Constraints
 - Start with fast, inexpensive `BLENDER_WORKBENCH` studio/cavity renders (`640x640` default) before considering heavier engines.
 - Always compare rendered previews against the original reference inputs AND `specification.json`.
-- If a visual defect is found, fix `<job_dir>/generate.py` and re-run Blender. NEVER manually edit `model.stl` or `model.3mf`.
+- If a visual defect is found, fix `<job_dir>/generate.py` and re-run Blender. NEVER manually edit `model.stl` or `model-bambu-a1.3mf`.
 - Enforce the iteration cap (`max_iterations = 3` by default).
 - If multimodal visual inspection via the active AI coding agent is unavailable, unauthenticated, or confidence is insufficient (or if no reference images were supplied), return `NEEDS_REVIEW` honestly — NEVER fabricate a visual pass.
 

@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -26,7 +28,8 @@ GENERATE_SH = PROJECT_ROOT / "scripts" / "generate.sh"
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from lib.common import load_json, save_json, utc_now_iso  # noqa: E402
-from lib.threemf import verify_3mf  # noqa: E402
+from lib.bambu_color import check_settings, SETTINGS, TARGET  # noqa: E402
+from lib.studio import A1_PROJECT_NAME  # noqa: E402
 
 
 EXPECTED_ARTIFACTS = [
@@ -34,7 +37,7 @@ EXPECTED_ARTIFACTS = [
     "generate.py",
     "model.blend",
     "model.stl",
-    "model.3mf",
+    A1_PROJECT_NAME,
     "validation.json",
     "report.md",
     "retro.md",
@@ -135,13 +138,11 @@ def _run_case(
                 else:
                     failures.append(f"Expected check `{cid}` to FAIL, got {by_id.get(cid)!r}")
 
-        if case_id == "bench_08":
-            colored = next((c for c in validation["checks"] if c["id"] == "face_color_roundtrip"), {})
-            if colored.get("status") != "PASS" or not all((job_dir / name).is_file() for name in
-                    ("model-color.3mf", "model-bambu-a1.3mf")):
-                failures.append("Missing RGB/A1 round-trip verification")
-            else:
-                assertions.append("Both color archives verified against source faces")
+        colored = next((c for c in validation["checks"] if c["id"] == "face_color_roundtrip"), {})
+        if colored.get("status") != "PASS":
+            failures.append("Missing A1 project round-trip verification")
+        else:
+            assertions.append("A1 project verified against source faces and settings")
         if expect_overhang_warn:
             by_id = {c["id"]: c for c in validation["checks"]}
             ov = by_id.get("overhang_risk_and_orientation", {})
@@ -171,20 +172,21 @@ def _run_case(
             if not any("Axis " in f for f in failures):
                 assertions.append(f"dimensions_mm={dims} matches target {expect_dims_mm}")
 
-    # Verify 3MF independently via stdlib parser
-    tmf_path = job_dir / "model.3mf"
-    if tmf_path.is_file():
-        tmf_ver = verify_3mf(tmf_path)
-        if not tmf_ver["valid"]:
-            failures.append(f"3MF verification failed: {tmf_ver['errors']}")
-        elif tmf_ver["object_count"] != expect_3mf_objects or tmf_ver["build_item_count"] != expect_3mf_objects:
-            failures.append(
-                f"3MF object/build_item count mismatch: got {tmf_ver['object_count']}/{tmf_ver['build_item_count']}, expected {expect_3mf_objects}"
-            )
+    # Independently read the sole A1 archive and count its parts inside the build assembly.
+    if sorted(path.name for path in job_dir.glob("*.3mf")) != [A1_PROJECT_NAME]:
+        failures.append(f"Expected one 3MF project named {A1_PROJECT_NAME}")
+    elif (job_dir / A1_PROJECT_NAME).is_file():
+        with ZipFile(job_dir / A1_PROJECT_NAME) as archive:
+            root = ET.fromstring(archive.read("3D/3dmodel.model"))
+            parts = ET.fromstring(archive.read(TARGET[1:]))
+            check_settings(json.loads(archive.read(SETTINGS)))
+        count = len(parts.findall("./{*}resources/{*}object"))
+        links = len(root.findall("./{*}resources/{*}object/{*}components/{*}component"))
+        build = len(root.findall("./{*}build/{*}item"))
+        if (root.get("unit"), count, links, build) != ("millimeter", expect_3mf_objects, expect_3mf_objects, 1):
+            failures.append(f"A1 build needs one assembly with {expect_3mf_objects} parts, found {count}/{links}/{build}")
         else:
-            assertions.append(
-                f"3MF verified (unit=millimeter, objects={tmf_ver['object_count']}, dims={tmf_ver['dimensions_mm']})"
-            )
+            assertions.append(f"Single A1 project verified (unit=millimeter, parts={count})")
 
     return {
         "id": case_id,

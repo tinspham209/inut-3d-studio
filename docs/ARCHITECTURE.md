@@ -25,8 +25,8 @@ All generated scenes and Blender scripts use one canonical coordinate convention
 | Up Axis | `+Z` (build plate plane is `Z = 0`) |
 | XY Placement | Centered around `(X=0, Y=0)` with `min_z = 0.0` |
 | Object Transforms | Applied (`rotation = (0,0,0)`, `scale = (1,1,1)`) |
-| STL Export | `bpy.ops.wm.stl_export(..., global_scale=mm_factor, use_scene_unit=False, apply_modifiers=True)` |
-| 3MF Export | Millimeter geometry plus standard RGB and A1 face paint for multicolor models. Verify color indices and material array lengths before delivery |
+| STL Export | Binary STL written from the shared evaluated and triangulated world-mm mesh. Verify each triangle and re-import in Blender. |
+| 3MF Export | One A1 project for any palette size, with world-mm geometry, placement, face paint and the A1 stock baseline. Verify all before delivery. |
 
 Where `mm_factor = scene.unit_settings.scale_length * 1000.0` when `unit_settings.system == 'METRIC'` (which equals `1.0` for millimeter scenes and `1000.0` for standard Blender 1-meter scenes, preventing 1000x export unit bugs).
 
@@ -42,11 +42,13 @@ flowchart TD
     F --> G["Stage 3: Headless Blender Execution (run_pipeline_blender.py)"]
     G --> H["model.blend + 6-View Workbench Previews"]
     G --> I["Mesh & Printability Validation -> validation.json"]
-    G --> J["Export model.stl + stdlib model.3mf + Re-Import Verification"]
+    G --> J["Export model.stl + model-bambu-a1.3mf + Round-Trip Verification"]
     H --> K["Stage 4: Visual Recheck (Active AI Agent Adapter, max 3 iterations)"]
     I --> K
     K -->|Fix Required <= 3| F
-    K --> L["Stage 5: report.md + retro.md + Honest Status (PASS / NEEDS_REVIEW / FAIL)"]
+    K --> M["Trial-slice the final A1 project when Studio CLI is installed"]
+    J --> M
+    M --> L["Stage 5: report.md + retro.md + Honest Status (PASS / NEEDS_REVIEW / FAIL)"]
 ```
 
 ## 4. Workflow Classification
@@ -61,7 +63,7 @@ flowchart TD
 ## 5. Validation Epistemic Tiers
 
 `validation.json` classifies every check into exactly one tier:
-- **`deterministic`**: Mathematically exact checks on evaluated triangulated meshes (dimensions, applied transforms, manifold/boundary/wire edges, signed positive volume, degenerate faces, duplicate vertices, BVH self-intersection, connected components, build volume, multi-part separation, STL/3MF export round-trip).
+- **`deterministic`**: Mathematically exact checks on evaluated triangulated meshes (dimensions, applied transforms, manifold/boundary/wire edges, signed positive volume, degenerate faces, duplicate vertices, BVH edge-to-triangle piercing and coincident triangles, connected components, build volume, multi-part separation, STL/3MF export round-trip).
 - **`approximate`**: Heuristic/sampled manufacturing risk estimates (wall thickness via inward raycasting, minimum feature size heuristic, overhang angle area ratio). Never labeled as guaranteed passes (`guarantee: false`).
 - **`not_performed`**: Checks requiring external tools or physical testing (slicer toolpath simulation, PETG bridging/warping behavior, physical tolerance fit).
 
@@ -77,9 +79,9 @@ flowchart TD
 
 ### Print palette and status
 
-`scripts/lib/palette.py` estimates the palette before agent handoff. A pending choice stops before modeling. The generator receives the selected colors through the spec. Blender applies them to viewport materials before saving and rendering. The exporter reads material indices after triangulation. `scripts/lib/threemf.py` handles standard RGB and `scripts/lib/bambu_color.py` writes the A1 assembly. A single printer placement translates the centered mesh onto the plate.
+`scripts/lib/palette.py` estimates the palette before agent handoff. A pending choice stops before modeling. The generator receives the selected colors through the spec. Blender applies them to viewport materials before saving and rendering. The exporter reads material indices after triangulation. `scripts/lib/bambu_color.py` writes one A1 assembly per job. A single placement translates the centered mesh onto the plate. The final Studio check uses the 3MF and its embedded settings directly, and reports any missing model toolpaths by color slot.
 
-`mesh_status` describes the measured geometry, `overall_status` includes draft and export policy and `job_status` includes the visual review. A skipped self-intersection check blocks PASS. Relief jobs report side samples separately with the shortest XYZ locations.
+`mesh_status` describes the measured geometry, `overall_status` includes draft and export policy and `job_status` includes the visual review. A skipped self-intersection check blocks PASS. The piercing test reports example face pairs for repair. A separate check reports coincident triangles within a mesh with world-mm vertices. Relief jobs report side samples separately with the shortest XYZ locations.
 
 Each object's `wall_thickness_approx` includes the count of sampled hits below the profile warning threshold and details for up to ten of the shortest. The face indices refer to the evaluated triangulated mesh. The source and hit locations are in world millimeters. `shares_edge` identifies adjacent triangles so the reviewer can find corner hits. All hits still contribute to the original thickness statistics.
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import zipfile
 import sys
@@ -105,6 +106,25 @@ class TestThreeMFStdlib(unittest.TestCase):
                     [{"name": "Bad", "vertices": [(0, 0, 0), (1, 0, 0), (0, 1, 0)], "triangles": [(0, 1, 9)]}],
                 )
 
+    def test_source_verification_catches_unchanged_bounds_with_changed_faces_or_placement(self):
+        verts, tris = _unit_cube()
+        obj = dict(name="Cube", vertices=verts, triangles=tris)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "cube.3mf"
+            write_3mf(archive, [obj])
+            self.assertTrue(verify_3mf(archive, objects=[obj])["valid"])
+            changed = dict(obj, triangles=[tris[0][::-1], *tris[1:]])
+            self.assertFalse(verify_3mf(archive, objects=[changed])["valid"])
+            with zipfile.ZipFile(archive) as package:
+                entries = {name: package.read(name) for name in package.namelist()}
+            model = "3D/3dmodel.model"
+            entries[model] = entries[model].replace(
+                b'<item objectid="1"', b'<item transform="1 0 0 0 1 0 0 0 1 1 0 0" objectid="1"')
+            with zipfile.ZipFile(archive, "w") as package:
+                for name, content in entries.items():
+                    package.writestr(name, content)
+            self.assertFalse(verify_3mf(archive, objects=[obj])["valid"])
+
     def test_cli_rejects_bad_inputs_and_oversize_dimensions(self) -> None:
         gen_sh = PROJECT_ROOT / "scripts" / "generate.sh"
         # Missing file -> exit 64
@@ -118,6 +138,23 @@ class TestThreeMFStdlib(unittest.TestCase):
             text=True,
         )
         self.assertEqual(r2.returncode, 64)
+
+    def test_dimension_targets_must_be_finite_and_positive(self):
+        gen_sh = PROJECT_ROOT / "scripts/generate.sh"
+        fixture = PROJECT_ROOT / "tests/fixtures/bench_01_calibration_cube.py"
+        for value in (math.nan, math.inf, -2, True):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                spec = Path(tmp) / "spec.json"
+                spec.write_text(json.dumps({"requested_dimensions_mm": {"width": value}}))
+                proc = subprocess.run([str(gen_sh), "--script", str(fixture), "--spec", str(spec),
+                                       "--output-dir", tmp, "--agent", "none"], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 64, proc.stdout + proc.stderr)
+                self.assertIn("finite positive number", proc.stderr)
+
+        proc = subprocess.run([str(gen_sh), "--script", str(fixture), "--width", "nan"],
+                              capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("Dimension must be", proc.stderr)
 
 
 if __name__ == "__main__":

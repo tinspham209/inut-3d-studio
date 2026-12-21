@@ -12,3 +12,5 @@ output/*
 # Local scratch
 *.blend1
 *.blend2
+
+input/*

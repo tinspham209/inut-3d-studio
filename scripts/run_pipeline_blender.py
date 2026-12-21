@@ -24,8 +24,9 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib.blender_common import save_blend  # noqa: E402
-from lib.common import load_json, load_profile, save_json  # noqa: E402
+from lib.common import load_json, load_profile, missing_dimension_axes, save_json  # noqa: E402
 from lib.export_artifacts import apply_palette, export_stl_and_3mf, verify_exports_roundtrip  # noqa: E402
+from lib.studio import A1_PROJECT_NAME
 from lib.render_views import render_multiview_previews  # noqa: E402
 from lib.validate_mesh import validate_scene  # noqa: E402
 
@@ -58,9 +59,16 @@ def main() -> int:
     if spec_path.is_file():
         spec = load_json(spec_path)
 
+    spec = spec or {}
+    try:
+        if missing_dimension_axes(spec):
+            spec["draft_mode"] = True
+    except ValueError:
+        spec["draft_mode"] = True  # validate_scene reports the invalid target as a deterministic failure.
+
     blend_out = job_dir / "model.blend"
     stl_out = job_dir / "model.stl"
-    tmf_out = job_dir / "model.3mf"
+    tmf_out = job_dir / A1_PROJECT_NAME
     previews_dir = job_dir / "previews"
     validation_out = job_dir / "validation.json"
 
@@ -98,6 +106,7 @@ def main() -> int:
 
     # Validate geometry while live scene is loaded
     validation = validate_scene(profile, specification=spec)
+    validation["mesh_status"] = validation["overall_status"]
 
     # Export STL & 3MF while live scene is loaded, then run round-trip verification (which resets scene)
     export_verification: Optional[Dict[str, Any]] = None
@@ -105,17 +114,28 @@ def main() -> int:
         title = (spec or {}).get("job_name") or job_dir.name
         if (spec or {}).get("draft_mode"):
             title = f"DRAFT {title}"
-        source_summary, _export_info = export_stl_and_3mf(stl_out, tmf_out, title=title)
         tol_mm = float(profile["tolerances"]["export_roundtrip_tolerance_mm"])
-        export_verification = verify_exports_roundtrip(stl_out, tmf_out, source_summary, tolerance_mm=tol_mm)
+        try:
+            source_summary, export_info = export_stl_and_3mf(stl_out, tmf_out, title=title)
+            export_verification = verify_exports_roundtrip(
+                stl_out, tmf_out, source_summary, tol_mm, objects=export_info["meshes"],
+                expected_settings=export_info["threemf"]["settings"])
+            if colors := source_summary.get("color_exports"):
+                validation["checks"].append({
+                    "id": "face_color_roundtrip", "category": "deterministic", "guarantee": True,
+                    "status": "PASS", "measured": colors,
+                    "threshold": {"face_mismatches": 0},
+                    "details": "A1 paint, geometry and embedded settings match the written project.",
+                })
+        except (OSError, RuntimeError, ValueError) as exc:
+            export_verification = {"all_passed": False, "error": str(exc)}
 
-        if "color_exports" in source_summary:
-            validation["checks"].append({
-                "id": "face_color_roundtrip", "category": "deterministic", "guarantee": True,
-                "status": "PASS", "measured": source_summary.pop("color_exports"),
-                "threshold": {"face_mismatches": 0},
-                "details": "Standard RGB and A1 paint match every source triangle. Slicing and AMS not tested.",
-            })
+        if not export_verification["all_passed"]:
+            rejected = job_dir / "logs" / "rejected_exports"
+            rejected.mkdir(parents=True, exist_ok=True)
+            for path in (stl_out, tmf_out):
+                if path.is_file():
+                    path.rename(rejected / path.name)
         exp_ok = bool(export_verification.get("all_passed"))
         validation["checks"].append(
             {
@@ -125,7 +145,7 @@ def main() -> int:
                 "status": "PASS" if exp_ok else "FAIL",
                 "measured": export_verification,
                 "threshold": {"tolerance_mm": tol_mm},
-                "details": "Exported STL and geometry-only 3MF match evaluated source geometry in millimeters."
+                "details": "Exported STL and A1 project match evaluated source geometry in millimeters."
                 if exp_ok
                 else "Export round-trip verification failed.",
             }
@@ -134,7 +154,6 @@ def main() -> int:
             validation["summary"]["deterministic_failures"] += 1
             validation["overall_status"] = "FAIL"
 
-    validation["mesh_status"] = validation["overall_status"]
     validation["profile_sha256"] = hashlib.sha256(args.profile.read_bytes()).hexdigest()
     validation["preview_resolution"] = args.resolution
     validation["draft_mode"] = bool((spec or {}).get("draft_mode"))

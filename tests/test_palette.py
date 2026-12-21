@@ -69,7 +69,7 @@ class PaletteTests(unittest.TestCase):
             self.assertFalse(review["performed"])
             runner.assert_not_called()
 
-    def test_confirmed_four_reaches_both_exports(self):
+    def test_confirmed_four_reaches_the_only_project(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "five.svg"
             path.write_text('<svg xmlns="http://www.w3.org/2000/svg">' +
@@ -101,6 +101,7 @@ for i, face in enumerate(obj.data.polygons):
             self.assertEqual(len(selected), 4)
             validation = json.loads((job / "validation.json").read_text())
             check = next(c for c in validation["checks"] if c["id"] == "face_color_roundtrip")
-            for export in ("standard", "bambu_a1"):
-                self.assertCountEqual(check["measured"][export]["palette"], selected)
-                self.assertEqual(check["measured"][export]["colored_triangles"], 12)
+            self.assertEqual([path.name for path in job.glob("*.3mf")], ["model-bambu-a1.3mf"])
+            export = check["measured"]["bambu_a1"]
+            self.assertCountEqual(export["palette"], selected)
+            self.assertEqual(export["colored_triangles"], 12)

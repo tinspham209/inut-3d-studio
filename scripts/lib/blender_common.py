@@ -38,6 +38,31 @@ def get_mm_scale_factor(scene: bpy.types.Scene) -> float:
     return 1.0
 
 
+def evaluated_tri_bmesh_mm(
+    eval_obj: bpy.types.Object, mm_factor: float
+) -> bmesh.types.BMesh:
+    """Build a triangulated BMesh in world millimeter coordinates from evaluated depsgraph."""
+    mesh = eval_obj.to_mesh()
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+    finally:
+        eval_obj.to_mesh_clear()
+
+    mat = eval_obj.matrix_world
+    for v in bm.verts:
+        v.co = (mat @ v.co) * mm_factor
+
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.verts.index_update()
+    bm.verts.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    bm.faces.index_update()
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    return bm
+
+
 def get_printable_mesh_objects(scene: Optional[bpy.types.Scene] = None) -> List[bpy.types.Object]:
     """Return sorted list of printable mesh objects in the scene."""
     sc = scene or bpy.context.scene

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from lib.studio import resolve_preset
 from bambu_preflight import effective_settings
-from orchestrate import _trial_slice, _generate_prompt, _spec_prompt
+from orchestrate import _trial_slice, _generate_prompt, _spec_prompt, _validation_repair_feedback
 from regression import compare
 from sync_skills import verify
 
@@ -52,6 +52,15 @@ class Skills(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_preset(self.root, "filament", "petg")
 
+    def test_budget_skip_requests_repair_but_approximate_warning_does_not(self):
+        warning = {"id": "wall_thickness_raycast", "category": "approximate", "status": "WARN"}
+        self.assertIsNone(_validation_repair_feedback(self.root, {"checks": [warning]}))
+        skipped = {"id": "self_intersection", "category": "not_performed", "status": "NOT_PERFORMED",
+                   "details": "Main case exceeds the configured triangle budget."}
+        feedback = _validation_repair_feedback(self.root, {"checks": [warning, skipped]})
+        self.assertIn(skipped["details"], feedback)
+        self.assertIn("preserving its profile, holes and clearances", feedback)
+
     @patch("bambu_preflight.subprocess.run")
     def test_resolved_cli_and_estimates(self, run):
         def fake(cmd, cwd, **kwargs):
@@ -75,7 +84,7 @@ class Skills(unittest.TestCase):
         (self.root / "validation.json").write_text(json.dumps(val))
         (self.root / "model.stl").write_bytes(b"fixture")
         self.assertEqual(_trial_slice(config, self.root, val, "NEEDS_REVIEW", []), "NEEDS_REVIEW")
-        estimates = val["studio"]["estimates"]
+        estimates = val["studio_custom"]["estimates"]
         self.assertEqual(estimates[0], dict(plate="1", time_s=123, weight_g=9.5))
         self.assertEqual(estimates[1]["weight_g"], 3.5)
         self.assertIsNone(estimates[2]["time_s"])

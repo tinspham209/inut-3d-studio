@@ -11,7 +11,7 @@ installation are required. Only selected Blender helper code is vendored.
 | Construction | blender-headless-tools, blender-geometry-nodes | lib.modeling adapters and tests/fixtures/tool_smoke.py |
 | Review | multiview-visual-recheck, silhouette-comparison | Six views, agent findings and optional alpha overlap |
 | Manufacturing | mesh-printability-validation, print-orientation | Mesh checks and six per-object orientations in validation.json |
-| Slicing | bambu-profile-resolver, bambu-slice-preflight | Optional Studio probe and plate predictions |
+| Slicing | bambu-profile-resolver, bambu-slice-preflight | Final A1 project check, effective settings, warnings and plate estimates |
 | Feedback | retro, skill-regression | Job retro, archived retries, pairwise comparison |
 
 ## What is imported
@@ -69,9 +69,8 @@ Record failed trials as well as successful ones and inspect physical samples.
 The BBL resolver loads named presets within each kind. Parents are merged
 first, then ordered includes without identity fields, then the leaf. Studio
 only receives temporary resolved presets or explicitly provided full files.
-The geometry-only probe keeps the original orientation, asks Studio to
-arrange, and checks the archive and nonempty plate files. When present, output
-settings are checked for printer, nozzle, filament, layer height and plate.
-A partial settings record is inconclusive even when a slice completed.
-No toolpath is delivered. Check actual Studio preview, support, colors and
-plate before printing. Local BBL releases can differ from the example.
+The default project probe keeps the saved A1 placement and asks Studio to slice
+with settings embedded in the project. It compares effective settings, checks
+nonempty plate toolpaths and reports color slots with no model toolpaths.
+The optional STL experiment uses its supplied settings and is recorded separately.
+Review supports, colors and plate in Studio before printing.

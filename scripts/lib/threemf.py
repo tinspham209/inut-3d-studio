@@ -258,6 +258,8 @@ def verify_3mf(path: Path, *, palette=(), objects=()) -> Dict[str, Any]:
         if not oid:
             result["errors"].append("Found <object> without id attribute.")
             continue
+        if oid in obj_ids:
+            result["errors"].append(f"Duplicate object id={oid}.")
         obj_ids.add(oid)
         mesh_el = obj_el.find("m:mesh", ns)
         if mesh_el is None:
@@ -317,9 +319,10 @@ def verify_3mf(path: Path, *, palette=(), objects=()) -> Dict[str, Any]:
             if k < len(objects) and verts != [tuple(float(_fmt_coord(v)) for v in point)
                                               for point in objects[k]["vertices"]]:
                 result["errors"].append(f"Coordinate mismatch in object {oid}")
-            if (k >= len(objects) or indices != list(objects[k]["color_indices"])
-                    or faces != list(map(tuple, objects[k]["triangles"]))):
-                result["errors"].append(f"Face order or paint mismatch in object {oid}")
+            if k >= len(objects) or faces != list(map(tuple, objects[k]["triangles"])):
+                result["errors"].append(f"Face order or winding mismatch in object {oid}")
+            if k < len(objects) and palette and indices != list(objects[k]["color_indices"]):
+                result["errors"].append(f"Face paint mismatch in object {oid}")
 
         o_dims = [round(o_max[i] - o_min[i], 4) for i in range(3)] if verts else [0.0, 0.0, 0.0]
         result["objects"].append(
@@ -344,7 +347,11 @@ def verify_3mf(path: Path, *, palette=(), objects=()) -> Dict[str, Any]:
             result["errors"].append(f"<build><item objectid='{ref_id}'> references missing object.")
 
     if objects and len(objects) != result["object_count"]:
-        result["errors"].append("Missing colored object")
+        result["errors"].append("Source object count changed on round-trip.")
+    if objects and (len(build_items) != len(obj_ids)
+                    or {item.get("objectid") for item in build_items} != obj_ids
+                    or any("transform" in item.attrib for item in build_items)):
+        result["errors"].append("Build items must reference each source object once with unchanged world coordinates.")
     if result["object_count"] == 0 or result["build_item_count"] == 0:
         result["errors"].append("3MF contains zero objects or zero build items.")
 

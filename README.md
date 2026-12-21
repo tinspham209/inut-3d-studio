@@ -5,7 +5,7 @@ Agent-agnostic, local, reproducible image-to-printable-3D-model pipeline enginee
 > **Scope & Honesty Boundaries**
 > - Works with **any local AI coding agent** (`codex`, `claude`, `opencode`, `agy`, `gemini`, `--agent custom`, or interactive IDE agents via `--agent none`) plus Blender LTS, Blender bundled Python, and Python standard library only.
 > - Does **not** claim neural image-to-3D reconstruction.
-> - Use `model-bambu-a1.3mf` for A1 color review or `model-color.3mf` for standard RGB. Confirm presets in Bambu Studio. No automatic AMS assignment or printer control. Optional Studio probes discard temporary toolpaths.
+> - Open `model-bambu-a1.3mf` as a Bambu Studio project. It uses the A1 0.4 mm, Generic PETG, 0.20 mm Standard and Textured PEI Plate baseline. Studio trial toolpaths stay temporary.
 > - Outputs are **never production-approved** without slicer review (Bambu Studio) and a physical test print where functionally critical.
 
 ## Supported AI Coding Agents
@@ -77,6 +77,8 @@ The estimate uses Blender for PNG and JPEG. SVG paint extraction uses the Python
 ./scripts/generate.sh --script tests/fixtures/bench_01_calibration_cube.py --name cube20 --width 20 --depth 20 --height 20
 ```
 
+For an IDE handoff, run the `--script` command from the generated prompt. For source repairs, read `validation.json` and the previews in the fresh `job_dir` printed by the CLI. Use `--validate-only` when you intend to inspect a saved blend snapshot. See the [job workflow](prompt.md#workflow-cho-job-in-moi-va-vong-sua).
+
 ### 3. Try an image-based job and compare revisions
 
 For transparent artwork matching the top view, supply the actual dimensions.
@@ -119,8 +121,7 @@ Executes all 8 manufacturing acceptance benchmarks plus unit tests for the stdli
 ## Output Structure (Immutable Per Job)
 
 Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<hex>/` and never overwrites previous jobs:
-- `model.blend`, `model.stl`, `model.3mf` (geometry)
-- For two or more material colors, `model-color.3mf` (RGB per triangle) and `model-bambu-a1.3mf` (A1 0.4 mm, Generic PETG references and face paint for review). Open the latter as a project. A standard RGB import can show a configuration notice before the color mapping dialog.
+- `model.blend`, `model.stl` and one `model-bambu-a1.3mf` for both single-color and multicolor jobs. Open the 3MF as a project to retain part placement, face colors and the baseline settings.
 - `generate.py`, `specification.json`, `validation.json`
 - `report.md`, `retro.md`
 - `prompts/` (stage prompt packs usable by any CLI or IDE agent)
@@ -135,32 +136,27 @@ Every invocation allocates a unique directory `output/<YYYYMMDD_HHMMSS>_<slug>_<
 
 ## Optional Bambu Studio trial slice
 
-For an integrated trial add `--studio-config profiles/studio-a1.example.json`
-to generate.sh. Confirm the example matches your actual plate, presets and
-installation first. The probe runs once after final geometry validation and
-skips failed jobs. It never upgrades a job. Missing Studio, a failed probe,
-or incomplete effective settings require review. Inspect logs/studio.json
-for per-plate time_s and weight_g (null if unavailable). These estimates
-cover the single-material combined STL only.
+If Bambu Studio CLI is installed, the workflow opens and trial-slices the final
+`model-bambu-a1.3mf` directly after mesh validation. It checks effective printer,
+plate, layer height and filament settings, then reports sliced color slots and
+any Studio warnings in `logs/studio.json`. Slice errors or warnings yield
+`NEEDS_REVIEW`. When Studio is unavailable the report records `NOT_PERFORMED`.
 
-To use custom resolved presets, omit profiles_root from a local copy of the
-config and set machine/process/filament to JSON paths relative to that copy.
-For a standalone probe use three trusted, fully resolved JSON configurations
-(machine, process and filament). The repository manufacturing limits JSON is
-not a slicer preset. Replace the example bed with the actual plate.
+The writer resolves the stock A1, 0.20 mm Standard and Generic PETG presets
+from the installed BBL library when available. Set `BAMBU_CLI` to the installed
+executable and `BAMBU_PROFILES_ROOT` to the installed profiles directory if
+your local installation uses a different layout.
 
 ```bash
-python3 scripts/bambu_preflight.py output/YOUR_JOB \
-  --machine /path/to/a1.json --process /path/to/process.json \
-  --filament /path/to/petg.json --bed "Textured PEI Plate"
+python3 scripts/bambu_preflight.py output/YOUR_JOB
 ```
 
-Set BAMBU_CLI to the absolute executable path if discovery fails. The command
-checks A1, 0.4 mm, PETG and layer height fields, then asks Studio to slice
-model.stl in a temporary directory. Exit 0 means Studio completed and the ZIP
-contains nonempty plate G-code. Exit 2 means unverified. Temporary toolpaths
-are discarded. Review effective settings and color projects separately in Studio.
-The probe never changes the job verdict or sends a print.
+The standalone check exits 0 when the project slices with confirmed settings
+and no warnings, or 2 if it needs review. Use
+`--studio-config profiles/studio-a1.example.json` to run an extra single-material
+STL experiment with trusted presets and a different bed or process. Its results
+appear separately in `logs/studio-custom.json`. Both checks discard temporary
+toolpaths.
 
 Custom visual adapters must now report actual reference inspection, all six
 view names, confidence and findings per the [review skill](.agents/skills/multiview-visual-recheck/SKILL.md).

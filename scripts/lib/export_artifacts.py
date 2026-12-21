@@ -1,10 +1,10 @@
-"""Phase 6 — STL & Geometry-Only 3MF Exporter + Round-Trip Verification (Blender Python).
+"""Phase 6 — STL & Bambu A1 Project Exporter + Round-Trip Verification (Blender Python).
 
 Exports evaluated, triangulated meshes in world millimeter coordinates to:
-- model.stl (via Blender's bpy.ops.wm.stl_export with explicit mm scale factor)
-- model.3mf (via Python stdlib ZIP + XML writer in scripts/lib/threemf.py)
+- model.stl (binary STL written from the same millimeter triangles as 3MF)
+- model-bambu-a1.3mf (via the Bambu A1 project writer)
 
-Then re-imports model.stl in a clean Blender scene and parses model.3mf via stdlib
+Then re-imports model.stl in a clean Blender scene and parses model-bambu-a1.3mf via stdlib
 to deterministically verify unit conversion and geometry consistency.
 """
 
@@ -15,12 +15,13 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-import bmesh
 import bpy
+from mathutils import Vector
 
-from lib.blender_common import get_mm_scale_factor, get_printable_mesh_objects
+from lib.blender_common import evaluated_tri_bmesh_mm, get_mm_scale_factor, get_printable_mesh_objects
 from lib import bambu_color, palette
-from lib.threemf import verify_3mf, write_3mf
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
 
 def _display_rgb(material):
@@ -66,17 +67,8 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
 
     for obj in objs:
         eval_obj = obj.evaluated_get(depsgraph)
-        mesh = eval_obj.to_mesh()
-        bm = bmesh.new()
+        bm = evaluated_tri_bmesh_mm(eval_obj, mm_factor)
         try:
-            bm.from_mesh(mesh)
-            mat = eval_obj.matrix_world
-            for v in bm.verts:
-                v.co = (mat @ v.co) * mm_factor
-            bmesh.ops.triangulate(bm, faces=bm.faces)
-            bm.verts.ensure_lookup_table()
-            bm.faces.ensure_lookup_table()
-
             verts = [(float(v.co.x), float(v.co.y), float(v.co.z)) for v in bm.verts]
             tris = [(int(f.verts[0].index), int(f.verts[1].index), int(f.verts[2].index)) for f in bm.faces]
             for vx, vy, vz in verts:
@@ -95,7 +87,6 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
             extracted.append({"name": obj.name, "vertices": verts, "triangles": tris, "color_indices": slots})
         finally:
             bm.free()
-            eval_obj.to_mesh_clear()
 
     source_summary = {
         "mm_scale_factor": mm_factor,
@@ -109,38 +100,45 @@ def _extract_evaluated_meshes_mm(scene: bpy.types.Scene) -> Tuple[List[Dict[str,
     return extracted, source_summary
 
 
-def _parse_binary_stl_stats(stl_path: Path) -> Dict[str, Any]:
+_STL_RECORD = struct.Struct("<12fH")
+
+
+def _triangle_points(objects):
+    for obj in objects:
+        vertices = obj["vertices"]
+        for a, b, c in obj["triangles"]:
+            yield vertices[a], vertices[b], vertices[c]
+
+
+def _write_binary_stl(path, objects, triangle_count):
+    with path.open("wb") as stream:
+        stream.write(b"INUT millimeter STL".ljust(80, b"\0"))
+        stream.write(struct.pack("<I", triangle_count))
+        for a, b, c in _triangle_points(objects):
+            va, vb, vc = Vector(a), Vector(b), Vector(c)
+            normal = (vb - va).cross(vc - va).normalized()
+            stream.write(_STL_RECORD.pack(*normal, *a, *b, *c, 0))
+
+
+def _parse_binary_stl_stats(stl_path: Path, objects) -> Dict[str, Any]:
     raw = stl_path.read_bytes()
     if len(raw) < 84:
         return {"valid": False, "error": "STL file shorter than 84-byte binary header."}
-    tri_count = struct.unpack("<I", raw[80:84])[0]
-    expected_len = 84 + tri_count * 50
+    tri_count = struct.unpack_from("<I", raw, 80)[0]
+    expected_len = 84 + tri_count * _STL_RECORD.size
     if len(raw) != expected_len:
         return {
             "valid": False,
             "error": f"Binary STL byte length mismatch: actual {len(raw)} vs expected {expected_len}",
         }
-    g_min = [math.inf, math.inf, math.inf]
-    g_max = [-math.inf, -math.inf, -math.inf]
-    offset = 84
-    for _ in range(tri_count):
-        rec = struct.unpack("<12fH", raw[offset : offset + 50])
-        offset += 50
-        for vi in (3, 6, 9):
-            x, y, z = rec[vi], rec[vi + 1], rec[vi + 2]
-            g_min[0] = min(g_min[0], x)
-            g_min[1] = min(g_min[1], y)
-            g_min[2] = min(g_min[2], z)
-            g_max[0] = max(g_max[0], x)
-            g_max[1] = max(g_max[1], y)
-            g_max[2] = max(g_max[2], z)
-    dims = [round(g_max[i] - g_min[i], 4) for i in range(3)] if tri_count > 0 else [0.0, 0.0, 0.0]
-    return {
-        "valid": tri_count > 0,
-        "triangles": tri_count,
-        "dimensions_mm": dims,
-        "size_bytes": len(raw),
-    }
+    if tri_count != sum(len(obj["triangles"]) for obj in objects) or not tri_count:
+        return {"valid": False, "error": f"Binary STL has unexpected triangle count {tri_count}."}
+    for index, (record, (a, b, c)) in enumerate(zip(
+        _STL_RECORD.iter_unpack(memoryview(raw)[84:]), _triangle_points(objects)
+    )):
+        if record[3:12] != (*a, *b, *c):
+            return {"valid": False, "error": f"Binary STL triangle {index} does not match source positions or winding."}
+    return {"valid": True, "triangles": tri_count, "size_bytes": len(raw)}
 
 
 def export_stl_and_3mf(
@@ -149,45 +147,13 @@ def export_stl_and_3mf(
     *,
     title: str = "INUT 3D Studio Model",
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Export active scene printable meshes to STL and geometry-only 3MF in millimeters."""
-    scene = bpy.context.scene
-    objs = get_printable_mesh_objects(scene)
-    if not objs:
-        raise RuntimeError("Cannot export: no printable mesh objects found.")
-
-    extracted, source_summary = _extract_evaluated_meshes_mm(scene)
-    mm_factor = source_summary["mm_scale_factor"]
-
-    # Export STL for printable objects only, explicitly in millimeter coordinates
+    """Export one STL and one Bambu A1 project from evaluated world-mm meshes."""
+    extracted, source_summary = _extract_evaluated_meshes_mm(bpy.context.scene)
     stl_path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.object.select_all(action="DESELECT")
-    for obj in objs:
-        obj.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.wm.stl_export(
-        filepath=str(stl_path),
-        export_selected_objects=True,
-        global_scale=mm_factor,
-        use_scene_unit=False,
-        apply_modifiers=True,
-        ascii_format=False,
-    )
-
-    # Export standards-compliant geometry-only 3MF via Python stdlib
-    threemf_info = write_3mf(threemf_path, extracted, title=title)
-    colors = source_summary["palette"]
-    if len(colors) > 1:
-        standard = threemf_path.with_name("model-color.3mf")
-        native = threemf_path.with_name("model-bambu-a1.3mf")
-        write_3mf(standard, extracted, palette=colors, title=title)
-        check = verify_3mf(standard, palette=colors, objects=extracted)
-        if not check["valid"]:
-            raise ValueError(f"Standard RGB round-trip failed: {check['errors']}")
-        bambu_color.write_project(native, extracted, colors, title)
-        source_summary["color_exports"] = {
-            "standard": check, "bambu_a1": bambu_color.verify_project(native, extracted, colors)
-        }
-    return source_summary, {"stl_path": str(stl_path), "threemf": threemf_info}
+    _write_binary_stl(stl_path, extracted, source_summary["total_triangles"])
+    settings = bambu_color.write_project(threemf_path, extracted, source_summary["palette"], title)
+    return source_summary, {"stl_path": str(stl_path), "threemf": {"path": str(threemf_path), "settings": settings},
+                            "meshes": extracted}
 
 
 def verify_exports_roundtrip(
@@ -195,6 +161,9 @@ def verify_exports_roundtrip(
     threemf_path: Path,
     source_summary: Dict[str, Any],
     tolerance_mm: float = 0.05,
+    *,
+    objects: List[Dict[str, Any]] | None = None,
+    expected_settings: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Re-import STL into a fresh empty Blender scene and verify 3MF ZIP/XML against source_summary.
 
@@ -202,15 +171,19 @@ def verify_exports_roundtrip(
     """
     src_dims = source_summary["dimensions_mm"]
     src_tris = source_summary["total_triangles"]
-    src_objs = source_summary["object_count"]
+    if objects is None:
+        objects, _ = _extract_evaluated_meshes_mm(bpy.context.scene)
 
     # 1. Binary STL raw check + fresh Blender STL re-import
-    stl_bin = _parse_binary_stl_stats(stl_path)
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.wm.stl_import(filepath=str(stl_path), global_scale=1.0, use_scene_unit=False)
-    imp_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    stl_bin = _parse_binary_stl_stats(stl_path, objects)
+    imp_objs = []
+    if stl_bin["valid"]:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.wm.stl_import(filepath=str(stl_path), global_scale=1.0, use_scene_unit=False)
+        imp_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     stl_reimport_dims = None
     stl_reimport_tris = 0
+    stl_reimport_bounds = None
     if imp_objs:
         g_min = [math.inf, math.inf, math.inf]
         g_max = [-math.inf, -math.inf, -math.inf]
@@ -227,6 +200,7 @@ def verify_exports_roundtrip(
                 g_max[1] = max(g_max[1], p.y)
                 g_max[2] = max(g_max[2], p.z)
         stl_reimport_dims = [round(g_max[i] - g_min[i], 4) for i in range(3)]
+        stl_reimport_bounds = ([round(x, 4) for x in g_min], [round(x, 4) for x in g_max])
 
     stl_errors: List[str] = []
     if not stl_bin.get("valid"):
@@ -239,29 +213,26 @@ def verify_exports_roundtrip(
                 stl_errors.append(
                     f"STL re-import {label} mismatch: {stl_reimport_dims[ax]}mm vs source {src_dims[ax]}mm"
                 )
-            if stl_bin.get("valid") and abs(stl_bin["dimensions_mm"][ax] - src_dims[ax]) > tolerance_mm:
-                stl_errors.append(
-                    f"STL binary {label} mismatch: {stl_bin['dimensions_mm'][ax]}mm vs source {src_dims[ax]}mm"
-                )
+        for bound, actual in zip(("min", "max"), stl_reimport_bounds):
+            expected = source_summary[f"bbox_{bound}_mm"]
+            if any(abs(value - target) > tolerance_mm for value, target in zip(actual, expected)):
+                stl_errors.append(f"STL re-import {bound} bounds {actual} mm differ from source {expected} mm.")
     if stl_reimport_tris != src_tris:
         stl_errors.append(f"STL re-import triangle count {stl_reimport_tris} != source {src_tris}")
 
-    # 2. 3MF ZIP/XML stdlib verification
-    tmf = verify_3mf(threemf_path)
-    tmf_errors = list(tmf.get("errors") or [])
-    if tmf.get("dimensions_mm") is not None:
-        for ax, label in enumerate(("X", "Y", "Z")):
-            if abs(tmf["dimensions_mm"][ax] - src_dims[ax]) > tolerance_mm:
-                tmf_errors.append(
-                    f"3MF {label} mismatch: {tmf['dimensions_mm'][ax]}mm vs source {src_dims[ax]}mm"
-                )
-    if tmf.get("object_count") != src_objs:
-        tmf_errors.append(f"3MF object count {tmf.get('object_count')} != source {src_objs}")
-    if tmf.get("total_triangles") != src_tris:
-        tmf_errors.append(f"3MF triangle count {tmf.get('total_triangles')} != source {src_tris}")
+    # Read the same A1 project even when verifying an export in a separate caller.
+    tmf_errors = []
+    tmf = None
+    try:
+        tmf = bambu_color.verify_project(threemf_path, objects, source_summary["palette"],
+                                         expected_settings=expected_settings)
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile, ParseError) as exc:
+        tmf_errors.append(str(exc))
 
     stl_passed = len(stl_errors) == 0
     tmf_passed = len(tmf_errors) == 0
+    if tmf_passed:
+        source_summary["color_exports"] = {"bambu_a1": tmf}
     return {
         "all_passed": stl_passed and tmf_passed,
         "tolerance_mm": tolerance_mm,
@@ -271,6 +242,7 @@ def verify_exports_roundtrip(
             "binary_stats": stl_bin,
             "reimported_dimensions_mm": stl_reimport_dims,
             "reimported_triangles": stl_reimport_tris,
+            "reimported_bounds_mm": stl_reimport_bounds,
             "errors": stl_errors,
         },
         "threemf": {

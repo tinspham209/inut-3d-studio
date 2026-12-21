@@ -1,10 +1,34 @@
 """Local BBL preset resolution and read-only slice metadata, see vendor/skills.lock.json."""
 import json
 import math
+import os
+from pathlib import Path
 import re
+import shutil
 from xml.etree import ElementTree as ET
 
 KINDS = ("machine", "process", "filament")
+A1_PROJECT_NAME = "model-bambu-a1.3mf"
+A1_SETTINGS_ENTRY = "Metadata/project_settings.config"
+A1_MACHINE = "Bambu Lab A1 0.4 nozzle"
+A1_PROCESS = "0.20mm Standard @BBL A1"
+A1_FILAMENT = "Generic PETG @BBL A1"
+A1_BED = "Textured PEI Plate"
+
+
+def studio_binary():
+    return (os.getenv("BAMBU_CLI") or shutil.which("bambu-studio")
+            or "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")
+
+
+def installed_a1_presets():
+    binary = Path(studio_binary()).resolve()
+    root = Path(os.environ["BAMBU_PROFILES_ROOT"]) if "BAMBU_PROFILES_ROOT" in os.environ else (
+        binary.parent.parent / "Resources" / "profiles")
+    if not (root / "BBL.json").is_file():
+        return None
+    return tuple(resolve_preset(root, kind, name)
+                 for kind, name in zip(KINDS, (A1_MACHINE, A1_PROCESS, A1_FILAMENT)))
 
 
 def resolve_preset(root, kind, name):
